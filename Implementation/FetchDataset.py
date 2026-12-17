@@ -201,7 +201,10 @@ class FortniteDataset:
                     
         except Exception as e:
             self.log.error(f"Failed to fetch index from API. Error: {self.tb.format_exc()}")
-        self.log.info(f"Historic data available from {min(out)} to {max(out)}")
+        if len(out) == 0:
+            self.log.warning(f"No valid dates found in index for {self.dataset}. Returning empty list.")
+        else:
+            self.log.info(f"Historic data available from {min(out)} to {max(out)}")
         return out # 0->len(out)-1: newest->oldest
 
     def stripper(self, data, template:dict) -> Any:
@@ -253,7 +256,6 @@ class FortniteDataset:
                 yield sanatize(x) # Nice, yield
 
         if timespan is None:
-            timespan = (sanatize(self.dt.min), sanatize(self.dt.max)) # This is the behavior for later
             timespan = (sanatize(self.dt.today() - self.td(days=load_last_days)), sanatize(self.dt.today())) # This is the behavior for now (last 30 days)
 
         self.log.info(f"Fetching data for {self.dataset} from {timespan[0]} to {timespan[1]} (days: {(timespan[1]-timespan[0]).days})")
@@ -298,26 +300,31 @@ class FortniteDataset:
             self.log.info("Force update enabled, ignoring cached data.")
             existing = {}
 
+        dates_to_fetch = set(sanatize_all(dates_to_fetch))
 
         existing_dates = set(existing.keys())
-        dates_available = set(self.fetch_index())
-        
 
-        dates_to_fetch = set(sanatize_all(dates_to_fetch))
+        dates_to_fetch.difference_update(existing_dates)
+
+        if len(dates_to_fetch) == 0:
+            self.log.info("No new data to fetch. Returning existing data.")
+            return existing
+
+        dates_available = set(self.fetch_index())
+
+        
         dates_available = set(sanatize_all(dates_available))
         existing_dates = set(sanatize_all(existing_dates))
 
         self.log.info(dates_to_fetch)
 
-        dates_to_fetch.difference_update(existing_dates) # Remove dates that are already present in cache
+         # Remove dates that are already present in cache
         dates_to_fetch.intersection_update(dates_available) # Remove dates that are not available in the API
         # all dates in dates_to_fetch should now be valid querrieable dates that are not in cache.
 
         self.log.info(f"Fetching data for {len(dates_to_fetch)} days from {start_date} to {end_date}.")
 
-        if len(dates_to_fetch) == 0:
-            self.log.info("No new data to fetch. Returning existing data.")
-            return existing
+        
 
         shelf = self.shelve.open(str(data_dir / "cache.shelf"), "c")
         data = {}
@@ -333,9 +340,10 @@ class FortniteDataset:
                 
                 shelf[date_str] = data[date] # dt cannot be pickled apperantly...
                 succeeded += 1
+                progress_callback(i, len(dates_to_fetch), False, data[date])
             except Exception as e:
                 self.log.error(f"Failed to fetch data for {date}. Error: {self.tb.format_exc()}")
-            progress_callback(i, len(dates_to_fetch), False, data[date])
+            
         progress_callback(succeeded, len(dates_to_fetch), True, "")
         shelf.close()
         self.log.info(f"Finished fetching data for {succeeded}/{len(dates_to_fetch)} days from {start_date} to {end_date}.")
