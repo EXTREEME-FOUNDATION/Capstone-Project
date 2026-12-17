@@ -1,0 +1,330 @@
+# This is the Dataset Fetcher for the Fortnite Dataset
+#
+#
+from .Callbacks import Callback, NoCallback
+
+class FortniteDataset:
+    import time
+    from datetime import datetime as dt, timedelta as td
+    from pathlib import Path
+    from typing import List, Tuple, Union
+    import json
+    import requests
+    from enum import StrEnum, auto, EnumDict, Enum
+    import logging
+    import shelve
+    import traceback as tb
+    from typing import Any
+    # Up to 600 requests a minute per key
+    # -> 10 requests per second
+    # -> I'll cap it at 5 requests per second to be safe
+
+    requests_per_second = 1 # I will cap it at 1 requests per second for the full dataset (there are 10 years of data so ~3650 requests)
+    # 917.5kB per 20 requests, so ~45kB per request. 3650 requests = ~ 0.16GB of data STORED (not transferred) in the cache file total.
+    # -> without slicing (raw data) it is 325kB per single request, so ~1,2BG of data Stored (~1.2GB of data are transferred regardless of slicing).
+    # 0.16GB is small enough to be acceptable for upload to GitHub.
+
+    class Shop(StrEnum):
+        # This is a list of all shops that are available to fetch from the API
+        fortnite = "fortnite"
+        valorant = "valorant"
+        marvel_rivals = "marvel-rivals"
+        overwatch = "overwatch"
+        diablo_4 = "diablo-4"
+        rocket_league = "rocket-league" 
+        call_of_duty = "call-of-duty"
+        rainbow_six_siege = "rainbow-six-siege"
+        aniimo = "aniimo"
+        apex_legends = "apex-legends"
+        arc_raiders = "arc-raiders"
+        battlefield_6 = "battlefield-6"
+        dead_by_daylight = "dead-by-daylight"
+        war_thunder = "war-thunder"
+        pubg = "pubg"
+        league_of_legends = "league-of-legends"
+        teamfight_tactics = "teamfight-tactics"
+        path_of_exile_2 = "path-of-exile-2"
+        sea_of_thieves = "sea-of-thieves"
+        wardogs = "wardogs"
+        discord = "discord"
+        rust = "rust"
+    
+    api_endpoint = "https://itemshop.gg/api/v1/"
+    last_request = time.time()
+    class Endpoint(StrEnum):
+        listgames = "games" # Get all available games + currency and other info
+        shop = "shop/{game}" # The game's shop as it is on sale now.
+        rotations = "rotations" # fingerprint of the current shop rotation (used for caching)
+
+        # Needs KEY
+        game_history_index = "history/{game}" # Get all available dates from the API
+        game_history = "history/{game}/{date}" # Get the shop for a specific date given in "YYYY-MM-DD" format
+        item_history = "items/{game}/{itemKey}" # Get the items history (e.g.: when it was in the shop latest)
+
+    EndpointTemplates = {
+        # This is a list of all endpoints and their interesting fields.
+        # All other fields should be stripped from the data via strip_all() to reduce memory.
+        # Lists will be automatically expanded to the next level, so don't write [] in the template.
+        # Also: last level fields should be set to "" (doesn't matter what, just needs to be a string so the value doesn't become a set)
+        # Also Also: No one will read this shit anyway, so I actually don't really know why I am even writing this.
+        # Also Also Also: empty string means RETURN ALL
+        
+        Endpoint.shop: {
+            "data": {
+                "itemCount": 0,
+                "sections": {
+                    "title": "",
+                    "items": {
+                        "itemKey": "",
+                        "price": {
+                            "amount": 0
+                        }
+
+                    }
+                }}},
+        Endpoint.game_history:{
+            "data": {
+                "shop":{
+                    "itemCount": 0,
+                    "sections": {
+                        "title": "",
+                        "items": {
+                            "itemKey": "",
+                            "name": "",
+                            "type": "",
+                            "rarity": {
+                                "name": ""
+                            },
+                            "price": {
+                                "amount": 0
+                            }
+                        }
+                    }
+                }}},
+
+        Endpoint.listgames:"",
+        Endpoint.rotations:"",
+        
+        Endpoint.game_history_index:"",
+        Endpoint.item_history:""
+    }
+
+    def __init__(self,
+            api_key:str, # Api key (should Ideally be stored in a file somewhere)
+            dataset:str = "fortnite", # game to pull the shop from
+            logger:logging.Logger|None = None
+        ):
+        """Creates a new dataset fetcher for the Fortnite dataset.
+        api_key: str: The API key to use for fetching the dataset.
+        dataset: str: The dataset to fetch. """
+        assert api_key != "" and api_key.startswith("isg_"), "Malformed API key!"
+        self.api_key = api_key
+        self.dataset = dataset
+        assert dataset in self.Shop, f"Invalid dataset! must be one of {self.Shop}. For Shame!"
+        if logger is None:
+            self.log = self.logging.getLogger(__name__)
+        else:
+            self.log = logger
+        self.last_request = self.time.time()
+
+
+    def make_request(self,
+                     subpath:Endpoint,
+                     date:dt|None = None,
+                     itemkey:str|None = None
+        ) -> dict:
+        """This function is used to make requests to the Fortnite API.
+        It will handle the curl request and return the response as a JSON obj.
+        
+        subpath: str: The endpoint to call
+        date: dt | None: the date (YYYY-MM-DD) to fetch if the endpoint requires it
+        itemkey: str | None: the key of the item to fetch if the endpoint requires it (won't be used here)"""
+        self.log.debug(f"Making request to {subpath} with date {date}")
+        assert subpath in self.Endpoint, f"Invalid subpath! must be one of {self.Endpoint}"
+        assert not (subpath == self.Endpoint.game_history and date is None), f"Date must be provided for this endpoint!"
+        assert not (subpath == self.Endpoint.item_history and itemkey is None), f"Item key must be provided for this endpoint!"
+        subrequest = subpath.value.format(game=self.dataset, date=date.strftime("%Y-%m-%d") if date else "", itemKey=itemkey if itemkey else "")
+
+        # Rate limit the requests
+        current_time = self.time.time()
+        if current_time - self.last_request < 1.0 / self.requests_per_second:  # Rate limit to 5 requests per second
+            self.time.sleep(1.0 / self.requests_per_second - (current_time - self.last_request))
+        self.last_request = self.time.time()
+
+        response = self.requests.get(f"{self.api_endpoint}{subrequest}", timeout=10,
+                                     headers={"Authorization": f"Bearer {self.api_key}"})
+        if response.status_code not in (200, 429):
+            self.log.error(f"Failed to fetch data from {subrequest}. Status code: {response.status_code}. Response: {response.text}")
+            raise self.requests.RequestException("Failed to fetch data from API.")
+        elif response.status_code == 429:
+            self.log.warning(f"Rate limit exceeded! Waiting for 1m")
+            self.time.sleep(60)
+            req = self.make_request(subpath, date=date, itemkey=itemkey) # Retry the request
+            return req
+
+
+
+        try:
+            data = response.json()
+        except self.json.JSONDecodeError as e:
+            self.log.error(f"Failed to decode JSON response from {subrequest}. Response: {response.text}")
+            raise e #Peak
+
+        data = self.strip_all(subpath,data) # Strip the data to only include the fields we care about
+        
+        return data
+
+
+    def fetch_index(self,) -> list[dt]:
+        """This function fetches and processes the index of the Fortnite API (all available days to load)"""
+        out = []
+        self.log.info(f"Fetching index from API for {self.dataset}")
+        try:
+            req = self.make_request(self.Endpoint.game_history_index)["data"] # Should be list of dt strings in "YYYY-MM-DD"
+            for x in req:
+                try:
+                    out.append(self.dt.strptime(x, "%Y-%m-%d"))
+                except ValueError as e:
+                    self.log.error(f"Invalid date format in index: {x}. Error: {self.tb.format_exc()}")
+                    self.log.info(f"original request: {req}")
+                    out.append(self.dt.min) # Placeholder date for invalid entries
+                    
+        except Exception as e:
+            self.log.error(f"Failed to fetch index from API. Error: {self.tb.format_exc()}")
+        self.log.info(f"Historic data available from {min(out)} to {max(out)}")
+        return out # 0->len(out)-1: newest->oldest
+
+    def stripper(self, data, template:dict) -> Any:
+        """One of the rare instances where recursive shit like this makes it easier to read."""
+        if isinstance(data, str):
+            # End reached, return it
+            return data
+        if isinstance(data, list):
+            # More than one element do the same for each element in the list
+            return [self.stripper(element, template) for element in data]
+        if isinstance(data, dict):
+            # Filter
+            return {key: self.stripper(value, template[key]) for key, value in data.items() if key in template.keys()}
+        return data
+
+
+
+    def strip_all(self, template:Endpoint , data:dict) -> dict:
+        if self.EndpointTemplates[template] is "":
+            return data # Return all
+        else:
+            return self.stripper(data, self.EndpointTemplates[template])
+
+
+    def fetch_data(self,
+                   timespan:tuple[dt, dt]|None = None,
+                   force_update:bool = False,
+                   data_dir:Path = Path("data"),
+                   progress_callback:Callback=NoCallback(),
+                   load_last_days:int = 30) -> str:
+        """This function will fetch the Fortnite dataset from the API and save it to a file under the given path
+        The full path of the file will be returned.
+        timespan: tuple[dt, dt] | None: A tuple containing the start and end dates for the data to be fetched.
+        force_update: bool: If True, will load the data from the API even if the file is already present.
+        data_dir: str: The directory to save the data to. (defaults to "data")
+        load_last_days: int: The number of days to load data for (defaults to 30, just used for testing; starts from today + load_last_days, e.g.: 0 = today; 1 = today+yesterday; ...)
+
+
+        This entire function is less than ideal, but it should work."""
+
+        def sanatize(date):
+            # This (and the function below) are a result of idiotic architectural decisions made by myself.
+            # I should have just kept the dates as strings instead of insisting on using dt.
+            # Then again, date offsets would be a pain.
+            # Then again again, I could have just converted the strings to dt objects and then back.
+            return date.replace(hour=0, minute=0, second=0, microsecond=0)
+        def sanatize_all(iteratable):
+            for x in iteratable:
+                yield sanatize(x) # Nice, yield
+
+        if timespan is None:
+            timespan = (sanatize(self.dt.min), sanatize(self.dt.max)) # This is the behavior for later
+            timespan = (sanatize(self.dt.today() - self.td(days=load_last_days)), sanatize(self.dt.today())) # This is the behavior for now (last 30 days)
+
+        self.log.info(f"Fetching data for {self.dataset} from {timespan[0]} to {timespan[1]} (days: {(timespan[1]-timespan[0]).days})")
+
+        assert isinstance(timespan, tuple), f"Timespan must be a tuple, got {type(timespan)}"
+        assert len(timespan) == 2, f"Timespan must be a tuple of length 2, got {len(timespan)}"
+        assert all(isinstance(x, self.dt) for x in timespan), f"Timespan must be a tuple of datetime objects, got {tuple(type(x) for x in timespan)}"
+        assert timespan[0] <= timespan[1], f"Timespan must be in ascending order, got {timespan[0]} > {timespan[1]}"
+
+        if data_dir.exists():
+            if data_dir.is_file():
+                raise NotADirectoryError(f"Data directory should point to a directory, not to a file! {data_dir}")
+        else:
+            try:
+                data_dir.mkdir(parents=True, exist_ok=True) # This feels somewhat dangerous...
+            except Exception as e:
+                self.log.error(f"Failed to create data directory {data_dir}. Error: {self.tb.format_exc()}")
+                raise e
+        data_dir = data_dir / self.dataset # Nice syntax
+        data_dir.mkdir(parents=True, exist_ok=True)
+        # directory should be something like data_dir/fortnite now
+        # cache will store the raw json responses from the API.
+        # Since this is an historic API, the data shouldn't change, so this will be useful
+
+        # Directory exists
+        # Scheme should be: data_dir/dataset/YYYY-MM-DD.json
+        start_date, end_date = timespan
+    
+        existing = {}
+        self.log.info("Reading cached data...")
+        with self.shelve.open(str(data_dir / "cache.shelf")) as shelf:
+            existing = dict(shelf)
+            # Read all available dates from the cache
+        self.log.info("Finished reading cached data.")
+
+        if force_update:
+            self.log.info("Force update enabled, ignoring cached data.")
+            existing = {}
+
+        existing = {self.dt.strptime(k, "%Y-%m-%d"): v for k, v in existing.items()} # Convert keys to dt objects
+
+        existing_dates = set(existing.keys())
+        dates_available = set(self.fetch_index())
+        dates_to_fetch = set(start_date + self.td(days=x) for x in range((end_date - start_date).days + 1)) # List of all days in the timespan
+
+        dates_to_fetch = set(sanatize_all(dates_to_fetch))
+        dates_available = set(sanatize_all(dates_available))
+        existing_dates = set(sanatize_all(existing_dates))
+
+        self.log.info(dates_to_fetch)
+
+        dates_to_fetch.difference_update(existing_dates) # Remove dates that are already present in cache
+        dates_to_fetch.intersection_update(dates_available) # Remove dates that are not available in the API
+        # all dates in dates_to_fetch should now be valid querrieable dates that are not in cache.
+
+        self.log.info(f"Fetching data for {len(dates_to_fetch)} days from {start_date} to {end_date}.")
+
+        if len(dates_to_fetch) == 0:
+            self.log.info("No new data to fetch. Returning existing data.")
+            return existing
+
+        shelf = self.shelve.open(str(data_dir / "cache.shelf"), "w", writeback=True)
+        data = {}
+        self.log.info(f"Fetching data for {len(dates_to_fetch)} days from {start_date} to {end_date}.")
+        for i, date in enumerate(sorted(dates_to_fetch)):
+            date_str = date.strftime("%Y-%m-%d")
+            # This is where it begins...
+            try:
+                data[date] = self.make_request(self.Endpoint.game_history, date=date)
+                progress_callback.function(i, len(dates_to_fetch), False, data[date])
+                # Save the data to cache
+                
+                shelf[date_str] = data[date] # dt cannot be pickled apperantly...
+                
+            except Exception as e:
+                self.log.error(f"Failed to fetch data for {date}. Error: {self.tb.format_exc()}")
+        progress_callback.function(len(dates_to_fetch), len(dates_to_fetch), True, "")
+        shelf.close()
+        self.log.info(f"Finished fetching data for {len(dates_to_fetch)} days from {start_date} to {end_date}.")
+        data = existing | data # Merge
+
+
+        # Now the cache should be filled with all available data for the requested timespan.
+        return data

@@ -218,3 +218,9 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# The Key file for the API.
+secrets.key
+
+# Data folder (Temporarily ignored until the full run is completed.)
+data/*
