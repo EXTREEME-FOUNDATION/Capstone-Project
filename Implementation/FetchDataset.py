@@ -84,8 +84,8 @@ class FortniteDataset:
                 }}},
         Endpoint.game_history:{
             "data": {
+                "exact": True,
                 "shop":{
-                    "exact": True,
                     "itemCount": 0,
                     "sections": {
                         "title": "",
@@ -289,7 +289,8 @@ class FortniteDataset:
         self.log.info("Reading cached data...")
         with self.shelve.open(str(data_dir / "cache.shelf")) as shelf:
             for x in dates_to_fetch:
-                existing[x] = shelf.get(x.strftime("%Y-%m-%d"), None)
+                if (res := shelf.get(x.strftime("%Y-%m-%d"), None)) is not None:
+                    existing[x] = res
             # Read all available dates from the cache
         self.log.info("Finished reading cached data.")
 
@@ -297,7 +298,6 @@ class FortniteDataset:
             self.log.info("Force update enabled, ignoring cached data.")
             existing = {}
 
-        existing = {self.dt.strptime(k, "%Y-%m-%d"): v for k, v in existing.items()} # Convert keys to dt objects
 
         existing_dates = set(existing.keys())
         dates_available = set(self.fetch_index())
@@ -319,24 +319,26 @@ class FortniteDataset:
             self.log.info("No new data to fetch. Returning existing data.")
             return existing
 
-        shelf = self.shelve.open(str(data_dir / "cache.shelf"), "w")
+        shelf = self.shelve.open(str(data_dir / "cache.shelf"), "c")
         data = {}
         self.log.info(f"Fetching data for {len(dates_to_fetch)} days from {start_date} to {end_date}.")
+        succeeded = 0
         for i, date in enumerate(sorted(dates_to_fetch)):
             date_str = date.strftime("%Y-%m-%d")
             # This is where it begins...
             try:
                 data[date] = self.make_request(self.Endpoint.game_history, date=date)
-                progress_callback.function(i, len(dates_to_fetch), False, data[date])
+                
                 # Save the data to cache
                 
                 shelf[date_str] = data[date] # dt cannot be pickled apperantly...
-                
+                succeeded += 1
             except Exception as e:
                 self.log.error(f"Failed to fetch data for {date}. Error: {self.tb.format_exc()}")
-        progress_callback.function(len(dates_to_fetch), len(dates_to_fetch), True, "")
+            progress_callback(i, len(dates_to_fetch), False, data[date])
+        progress_callback(succeeded, len(dates_to_fetch), True, "")
         shelf.close()
-        self.log.info(f"Finished fetching data for {len(dates_to_fetch)} days from {start_date} to {end_date}.")
+        self.log.info(f"Finished fetching data for {succeeded}/{len(dates_to_fetch)} days from {start_date} to {end_date}.")
         data = existing | data # Merge
 
 
