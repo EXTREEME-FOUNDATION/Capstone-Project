@@ -85,6 +85,7 @@ class FortniteDataset:
         Endpoint.game_history:{
             "data": {
                 "shop":{
+                    "exact": True,
                     "itemCount": 0,
                     "sections": {
                         "title": "",
@@ -117,6 +118,14 @@ class FortniteDataset:
         """Creates a new dataset fetcher for the Fortnite dataset.
         api_key: str: The API key to use for fetching the dataset.
         dataset: str: The dataset to fetch. """
+
+        if not api_key.startswith("isg_"):
+            try:
+                with open(api_key, "r") as f:
+                    api_key = f.read().strip()
+            except Exception as e:
+                raise ValueError(f"API key is not valid and could not be read from file {api_key}. Error: {e}")
+
         assert api_key != "" and api_key.startswith("isg_"), "Malformed API key!"
         self.api_key = api_key
         self.dataset = dataset
@@ -161,6 +170,7 @@ class FortniteDataset:
             self.time.sleep(60)
             req = self.make_request(subpath, date=date, itemkey=itemkey) # Retry the request
             return req
+        
 
 
 
@@ -271,11 +281,15 @@ class FortniteDataset:
         # Directory exists
         # Scheme should be: data_dir/dataset/YYYY-MM-DD.json
         start_date, end_date = timespan
-    
+
+        dates_to_fetch = set(start_date + self.td(days=x) for x in range((end_date - start_date).days + 1)) # List of all days in the timespan
+
+
         existing = {}
         self.log.info("Reading cached data...")
         with self.shelve.open(str(data_dir / "cache.shelf")) as shelf:
-            existing = dict(shelf)
+            for x in dates_to_fetch:
+                existing[x] = shelf.get(x.strftime("%Y-%m-%d"), None)
             # Read all available dates from the cache
         self.log.info("Finished reading cached data.")
 
@@ -287,7 +301,7 @@ class FortniteDataset:
 
         existing_dates = set(existing.keys())
         dates_available = set(self.fetch_index())
-        dates_to_fetch = set(start_date + self.td(days=x) for x in range((end_date - start_date).days + 1)) # List of all days in the timespan
+        
 
         dates_to_fetch = set(sanatize_all(dates_to_fetch))
         dates_available = set(sanatize_all(dates_available))
@@ -305,7 +319,7 @@ class FortniteDataset:
             self.log.info("No new data to fetch. Returning existing data.")
             return existing
 
-        shelf = self.shelve.open(str(data_dir / "cache.shelf"), "w", writeback=True)
+        shelf = self.shelve.open(str(data_dir / "cache.shelf"), "w")
         data = {}
         self.log.info(f"Fetching data for {len(dates_to_fetch)} days from {start_date} to {end_date}.")
         for i, date in enumerate(sorted(dates_to_fetch)):
