@@ -15,6 +15,7 @@ class FortniteDataset:
     import shelve
     import traceback as tb
     from typing import Any
+    from pandas import DataFrame as df
     # Up to 600 requests a minute per key
     # -> 10 requests per second
     # -> I'll cap it at 5 requests per second to be safe
@@ -61,7 +62,7 @@ class FortniteDataset:
         game_history = "history/{game}/{date}" # Get the shop for a specific date given in "YYYY-MM-DD" format
         item_history = "items/{game}/{itemKey}" # Get the items history (e.g.: when it was in the shop latest)
 
-    EndpointTemplates = {
+    EndpointTemplates: dict[Endpoint, dict] = {
         # This is a list of all endpoints and their interesting fields.
         # All other fields should be stripped from the data via strip_all() to reduce memory.
         # Lists will be automatically expanded to the next level, so don't write [] in the template.
@@ -103,11 +104,11 @@ class FortniteDataset:
                     }
                 }}},
 
-        Endpoint.listgames:"",
-        Endpoint.rotations:"",
+        Endpoint.listgames:{},
+        Endpoint.rotations:{},
         
-        Endpoint.game_history_index:"",
-        Endpoint.item_history:""
+        Endpoint.game_history_index:{},
+        Endpoint.item_history:{}
     }
 
     def __init__(self,
@@ -223,10 +224,31 @@ class FortniteDataset:
 
 
     def strip_all(self, template:Endpoint , data:dict) -> dict:
-        if self.EndpointTemplates[template] is "":
+        if self.EndpointTemplates[template] == {}:
             return data # Return all
         else:
             return self.stripper(data, self.EndpointTemplates[template])
+
+    def dict_to_df(self, data:dict) -> tuple[df, df]:
+        Prices_dict = {}
+        info_dict = {}
+
+        unnamed_item = 0
+        for date in data.keys():
+            for section in data[date]["data"]["shop"]["sections"]:
+                for item in section["items"]:
+                    Prices_dict[date] = [item["itemKey"], section["title"], item["price"]["amount"]]
+                    if item["itemKey"] is None:
+                        item["itemKey"] = f"unnamed_item_{unnamed_item}"
+                        unnamed_item += 1
+                    info_dict[item["itemKey"]] = [item["name"], item["type"], item["rarity"]["name"] if item["rarity"] is not None else None]
+
+
+        Prices = self.df.from_dict(Prices_dict, orient="index", columns=["ItemKey", "Section", "Price"])
+        Info = self.df.from_dict(info_dict, orient="index", columns=["Name", "Type", "Rarity"])
+        Info.index.name = "ItemKey"
+        Prices.index.name = "Date"
+        return Prices, Info
 
 
     def fetch_data(self,
@@ -234,7 +256,7 @@ class FortniteDataset:
                    force_update:bool = False,
                    data_dir:Path = Path("data"),
                    progress_callback:Callback=NoCallback(),
-                   load_last_days:int = 30) -> str:
+                   load_last_days:int = 30) -> tuple[df, df]:
         """This function will fetch the Fortnite dataset from the API and save it to a file under the given path
         The full path of the file will be returned.
         timespan: tuple[dt, dt] | None: A tuple containing the start and end dates for the data to be fetched.
@@ -242,6 +264,7 @@ class FortniteDataset:
         data_dir: str: The directory to save the data to. (defaults to "data")
         load_last_days: int: The number of days to load data for (defaults to 30, just used for testing; starts from today + load_last_days, e.g.: 0 = today; 1 = today+yesterday; ...)
 
+        returns: tuple[pd.DataFrame, pd.DataFrame]: A tuple containing the Prices and Info dataframes.
 
         This entire function is less than ideal, but it should work."""
 
@@ -308,7 +331,7 @@ class FortniteDataset:
 
         if len(dates_to_fetch) == 0:
             self.log.info("No new data to fetch. Returning existing data.")
-            return existing
+            return self.dict_to_df(existing)
 
         dates_available = set(self.fetch_index())
 
@@ -351,5 +374,8 @@ class FortniteDataset:
         data = existing | data # Merge
 
 
+
+
+        
         # Now the cache should be filled with all available data for the requested timespan.
-        return data
+        return self.dict_to_df(data)
