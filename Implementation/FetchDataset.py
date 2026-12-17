@@ -197,7 +197,7 @@ class FortniteDataset:
                 except ValueError as e:
                     self.log.error(f"Invalid date format in index: {x}. Error: {self.tb.format_exc()}")
                     self.log.info(f"original request: {req}")
-                    out.append(self.dt.min) # Placeholder date for invalid entries
+                    raise e
                     
         except Exception as e:
             self.log.error(f"Failed to fetch index from API. Error: {self.tb.format_exc()}")
@@ -282,7 +282,7 @@ class FortniteDataset:
 
         # Directory exists
         # Scheme should be: data_dir/dataset/YYYY-MM-DD.json
-        start_date, end_date = timespan
+        start_date, end_date = sanatize_all(timespan)
 
         dates_to_fetch = set(start_date + self.td(days=x) for x in range((end_date - start_date).days + 1)) # List of all days in the timespan
 
@@ -326,26 +326,27 @@ class FortniteDataset:
 
         
 
-        shelf = self.shelve.open(str(data_dir / "cache.shelf"), "c")
-        data = {}
-        self.log.info(f"Fetching data for {len(dates_to_fetch)} days from {start_date} to {end_date}.")
-        succeeded = 0
-        for i, date in enumerate(sorted(dates_to_fetch)):
-            date_str = date.strftime("%Y-%m-%d")
-            # This is where it begins...
-            try:
-                data[date] = self.make_request(self.Endpoint.game_history, date=date)
+        with self.shelve.open(str(data_dir / "cache.shelf"), "c") as shelf:
+            data = {}
+            self.log.info(f"Fetching data for {len(dates_to_fetch)} days from {start_date} to {end_date}.")
+            succeeded = 0
+            for i, date in enumerate(sorted(dates_to_fetch)):
+                date_str = date.strftime("%Y-%m-%d")
+                # This is where it begins...
+                try:
+                    requiem = self.make_request(self.Endpoint.game_history, date=date)
+                    
+                    # Save the data to cache
+                    
+                    shelf[date_str] = requiem # dt cannot be pickled apperantly...
+                    data[date] = requiem
+                    succeeded += 1
+                    progress_callback(i, len(dates_to_fetch), False, data[date])
+                except Exception as e:
+                    self.log.error(f"Failed to fetch data for {date}. Error: {self.tb.format_exc()}")
                 
-                # Save the data to cache
-                
-                shelf[date_str] = data[date] # dt cannot be pickled apperantly...
-                succeeded += 1
-                progress_callback(i, len(dates_to_fetch), False, data[date])
-            except Exception as e:
-                self.log.error(f"Failed to fetch data for {date}. Error: {self.tb.format_exc()}")
-            
-        progress_callback(succeeded, len(dates_to_fetch), True, "")
-        shelf.close()
+            progress_callback(succeeded, len(dates_to_fetch), True, "")
+
         self.log.info(f"Finished fetching data for {succeeded}/{len(dates_to_fetch)} days from {start_date} to {end_date}.")
         data = existing | data # Merge
 
