@@ -116,7 +116,8 @@ class FortniteDataset:
     def __init__(self,
             api_key:str, # Api key (should Ideally be stored in a file somewhere)
             dataset:str = "fortnite", # game to pull the shop from
-            logger:logging.Logger|None = None
+            logger:logging.Logger|None = None,
+            data_dir:Path = Path("data")
         ):
         """Creates a new dataset fetcher for the Fortnite dataset.
         api_key: str: The API key to use for fetching the dataset.
@@ -138,6 +139,7 @@ class FortniteDataset:
         else:
             self.log = logger
         self.last_request = self.time.time()
+        self.data_dir = data_dir / self.dataset
 
 
     def make_request(self,
@@ -257,14 +259,22 @@ class FortniteDataset:
             self.log.warning(f"No images found for item {itemkey}. Returning None.")
             return None
 
-        for url in image_urls:
-            if url is not None:
-                try:
-                    response = self.requests.get(url, timeout=10)
-                    response.raise_for_status()
-                    return self.PilImage.open(self.BytesIO(response.content))
-                except Exception as e:
-                    self.log.error(f"Failed to fetch image from {url}. Error: {self.tb.format_exc()}")
+        with self.shelve.open(self.data_dir / "image_cache.shelf") as shelf:
+            for url in image_urls:
+                if url is not None:
+                    try:
+                        if url not in shelf:
+                            response = self.requests.get(url, timeout=10)
+                            response.raise_for_status()
+                            bio = self.BytesIO(response.content)
+
+                            shelf[url] = bio
+                        else:
+                            self.log.debug(f"Using cached image for {itemkey}.")
+                            bio = shelf[url]
+                        return self.PilImage.open(bio)
+                    except Exception as e:
+                        self.log.error(f"Failed to fetch image from {url}. Error: {self.tb.format_exc()}")
         return None
 
         
@@ -294,7 +304,6 @@ class FortniteDataset:
     def fetch_data(self,
                    timespan:tuple[dt, dt]|None = None,
                    force_update:bool = False,
-                   data_dir:Path = Path("data"),
                    progress_callback:Callback=NoCallback(),
                    load_last_days:int = 30) -> tuple[df, df]:
         """This function will fetch the Fortnite dataset from the API and save it to a file under the given path
@@ -328,17 +337,16 @@ class FortniteDataset:
         assert all(isinstance(x, self.dt) for x in timespan), f"Timespan must be a tuple of datetime objects, got {tuple(type(x) for x in timespan)}"
         assert timespan[0] <= timespan[1], f"Timespan must be in ascending order, got {timespan[0]} > {timespan[1]}"
 
-        if data_dir.exists():
-            if data_dir.is_file():
-                raise NotADirectoryError(f"Data directory should point to a directory, not to a file! {data_dir}")
+        if self.data_dir.exists():
+            if self.data_dir.is_file():
+                raise NotADirectoryError(f"Data directory should point to a directory, not to a file! {self.data_dir}")
         else:
             try:
-                data_dir.mkdir(parents=True, exist_ok=True) # This feels somewhat dangerous...
+                self.data_dir.mkdir(parents=True, exist_ok=True) # This feels somewhat dangerous...
             except Exception as e:
-                self.log.error(f"Failed to create data directory {data_dir}. Error: {self.tb.format_exc()}")
+                self.log.error(f"Failed to create data directory {self.data_dir}. Error: {self.tb.format_exc()}")
                 raise e
-        data_dir = data_dir / self.dataset # Nice syntax
-        data_dir.mkdir(parents=True, exist_ok=True)
+            
         # directory should be something like data_dir/fortnite now
         # cache will store the raw json responses from the API.
         # Since this is an historic API, the data shouldn't change, so this will be useful
@@ -352,7 +360,7 @@ class FortniteDataset:
 
         existing = {}
         self.log.info("Reading cached data...")
-        with self.shelve.open(str(data_dir / "cache.shelf")) as shelf:
+        with self.shelve.open(str(self.data_dir / "cache.shelf")) as shelf:
             for x in dates_to_fetch:
                 if (res := shelf.get(x.strftime("%Y-%m-%d"), None)) is not None:
                     existing[x] = res
@@ -389,7 +397,7 @@ class FortniteDataset:
 
         
 
-        with self.shelve.open(str(data_dir / "cache.shelf"), "c") as shelf:
+        with self.shelve.open(str(self.data_dir / "cache.shelf"), "c") as shelf:
             data = {}
             self.log.info(f"Fetching data for {len(dates_to_fetch)} days from {start_date} to {end_date}.")
             succeeded = 0
