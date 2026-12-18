@@ -16,6 +16,8 @@ class FortniteDataset:
     import traceback as tb
     from typing import Any
     from pandas import DataFrame as df
+    from PIL import Image as PilImage
+    from io import BytesIO
     # Up to 600 requests a minute per key
     # -> 10 requests per second
     # -> I'll cap it at 5 requests per second to be safe
@@ -141,7 +143,8 @@ class FortniteDataset:
     def make_request(self,
                      subpath:Endpoint,
                      date:dt|None = None,
-                     itemkey:str|None = None
+                     itemkey:str|None = None,
+                     template:dict|None = None
         ) -> dict:
         """This function is used to make requests to the Fortnite API.
         It will handle the curl request and return the response as a JSON obj.
@@ -181,7 +184,7 @@ class FortniteDataset:
             self.log.error(f"Failed to decode JSON response from {subrequest}. Response: {response.text}")
             raise e #Peak
 
-        data = self.strip_all(subpath,data) # Strip the data to only include the fields we care about
+        data = self.strip_all(subpath if template is None else template,data) # Strip the data to only include the fields we care about
         
         return data
 
@@ -223,11 +226,48 @@ class FortniteDataset:
 
 
 
-    def strip_all(self, template:Endpoint , data:dict) -> dict:
-        if self.EndpointTemplates[template] == {}:
-            return data # Return all
+    def strip_all(self, template:Endpoint|dict , data:dict) -> dict:
+        if isinstance(template, self.Endpoint):
+            if self.EndpointTemplates[template] == {}:
+                return data # Return all
+            else:
+                return self.stripper(data, self.EndpointTemplates[template])
         else:
-            return self.stripper(data, self.EndpointTemplates[template])
+            return self.stripper(data, template)
+
+    def get_picture(self, itemkey:str) -> PilImage.Image|None:
+        """This function fetches the item history for the given item key and returns the latest image as a PIL Image"""
+        template = {
+            "data": {
+                "item": {
+                    "images": {
+                        "card": "",
+                        "render": ""
+                    },
+                    "contents": {
+                        "image": ""
+                    }
+                }
+            }
+        }
+        req = self.make_request(self.Endpoint.item_history, itemkey=itemkey, template=template)
+        req = req["data"]["item"]
+        image_urls = [req["images"]["card"], req["images"]["render"]] + [req["contents"][x]["image"] for x in range(len(req["contents"]))]
+        if len(image_urls) == 0 or not any(image_urls):
+            self.log.warning(f"No images found for item {itemkey}. Returning None.")
+            return None
+
+        for url in image_urls:
+            if url is not None:
+                try:
+                    response = self.requests.get(url, timeout=10)
+                    response.raise_for_status()
+                    return self.PilImage.open(self.BytesIO(response.content))
+                except Exception as e:
+                    self.log.error(f"Failed to fetch image from {url}. Error: {self.tb.format_exc()}")
+        return None
+
+        
 
     def dict_to_df(self, data:dict) -> tuple[df, df]:
         Prices_dict = {}
@@ -250,7 +290,6 @@ class FortniteDataset:
         Prices = Prices.set_index(["Date", "ItemKey"])
         Info.index.name = "ItemKey"
         return Prices, Info
-
 
     def fetch_data(self,
                    timespan:tuple[dt, dt]|None = None,
