@@ -229,6 +229,8 @@ class FortniteDataset:
 
 
     def strip_all(self, template:Endpoint|dict , data:dict) -> dict:
+        """This function will strip all fields from the data that are not in the template.
+        -> used for reducing unnessacary information."""
         if isinstance(template, self.Endpoint):
             if self.EndpointTemplates[template] == {}:
                 return data # Return all
@@ -280,6 +282,7 @@ class FortniteDataset:
         
 
     def dict_to_df(self, data:dict) -> tuple[df, df]:
+        """Last conversion of the raw dictionary data to a pandas dataframe."""
         Prices_dict = {}
         info_dict = {}
 
