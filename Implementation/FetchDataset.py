@@ -318,7 +318,15 @@ class FortniteDataset:
 
         returns: tuple[pd.DataFrame, pd.DataFrame]: A tuple containing the Prices and Info dataframes.
 
-        This entire function is less than ideal, but it should work."""
+        The DataFrames are of the following format:
+        Prices: [Date, ItemKey], Section, Price
+        Info: [ItemKey], Name, Type, Rarity
+        -> The Info dataframe contains information about the items, e.g.: please 
+        
+
+        This entire function is less than ideal, but it should work.
+        
+        """
 
         def sanatize(date):
             # This (and the function below) are a result of idiotic architectural decisions made by myself.
