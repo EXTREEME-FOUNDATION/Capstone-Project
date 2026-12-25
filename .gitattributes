@@ -1,1 +1,4 @@
 *.ipynb filter=strip-notebook-output
+*.ipynb	diff=jupyternotebook
+
+*.ipynb	merge=jupyternotebook

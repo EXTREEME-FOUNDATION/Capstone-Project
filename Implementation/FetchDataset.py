@@ -1,7 +1,7 @@
 # This is the Dataset Fetcher for the Fortnite Dataset
 #
 #
-from .Callbacks import Callback, NoCallback
+from .Callbacks import Callback, NoCallback # type: ignore
 
 class FortniteDataset:
     import time
@@ -341,7 +341,7 @@ class FortniteDataset:
         if timespan is None:
             timespan = (sanatize(self.dt.today() - self.td(days=load_last_days)), sanatize(self.dt.today())) # This is the behavior for now (last 30 days)
 
-        self.log.info(f"Fetching data for {self.dataset} from {timespan[0]} to {timespan[1]} (days: {(timespan[1]-timespan[0]).days})")
+        self.log.info(f"Fetching data for {self.dataset} from {timespan[0]} to {timespan[1]} (days: {(timespan[1]-timespan[0]).days+1})")
 
         assert isinstance(timespan, tuple), f"Timespan must be a tuple, got {type(timespan)}"
         assert len(timespan) == 2, f"Timespan must be a tuple of length 2, got {len(timespan)}"
@@ -376,7 +376,7 @@ class FortniteDataset:
                 if (res := shelf.get(x.strftime("%Y-%m-%d"), None)) is not None:
                     existing[x] = res
             # Read all available dates from the cache
-        self.log.info("Finished reading cached data.")
+        self.log.info(f"Finished reading cached data. ({len(existing)}/{len(dates_to_fetch)})")
 
         if force_update:
             self.log.info("Force update enabled, ignoring cached data.")
