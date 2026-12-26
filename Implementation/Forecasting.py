@@ -153,7 +153,7 @@ class Predictor(ABC):
 class SeasonalNaivePredictor(Predictor):
     """This is a test predictor that will use seasonal naive """
 
-    def __init__(self, period:int = 6):
+    def __init__(self, period:int = 7):
         assert isinstance(period, int) and period > 0, "Period must be a positive integer"
         self.period:int = period
 
@@ -171,8 +171,70 @@ class SeasonalNaivePredictor(Predictor):
         positions = (days_next - 1) % self.period
         res = last_season.iloc[positions].copy()
         res.index = dates
-        
+
         return res
 
+@dataclass
+class SeerResult:
+    """This class will represent the result of a Seer forecast"""
+    forecast: pd.DataFrame
+    actual: pd.DataFrame
+    scores: dict[Metric, float]
+
+    def plot(self, ax=None, title:str|None = None):
+        """This method will plot the forecast and actual values"""
+        import matplotlib.pyplot as plt
+
+        if ax is None:
+            fig, ax = plt.subplots(figsize=(10, 5))
+
+        self.forecast.plot(ax=ax, label="Forecast", color="orange")
+        self.actual.plot(ax=ax, label="Actual", color="blue")
+
+        ax.set_title(title or "Forecast vs Actual")
+        ax.set_xlabel("Date")
+        ax.set_ylabel("Value")
+        ax.legend()
+        return ax
+
 class Seer:
-    """This class will prepare the data / handle splitting and use the predictor to make a forecast."""
+    """This class will prepare the data / handle splitting and use the predictor to make a forecast.
+    e.g.: It represents one forecasting window."""
+
+    def __init__(self, prices:pd.DataFrame, info:pd.DataFrame, cutoff:str|pd.Timestamp, horizon:int=31):
+        assert isinstance(horizon, int) and horizon > 0, "Horizon must be a positive integer"
+        self.cutoff:pd.Timestamp = pd.Timestamp(cutoff)
+        dates = prices.index.get_level_values("Date")
+        assert self.cutoff in dates, "Cutoff must be a date in the prices dataframe"
+
+        self.dates = pd.date_range(self.cutoff + pd.Timedelta(days=1), periods=horizon, name="Date")
+
+        self.train_prices = prices.loc[dates <= self.cutoff]
+
+        self.train_days: pd.DatetimeIndex = self.train_prices.index.get_level_values("Date").unique().sort_values() # type: ignore
+
+        self.train_info = info.loc[info.index.isin(self.train_prices.index.get_level_values("ItemKey").unique())]
+
+        self.test_prices = prices.loc[dates.isin(self.dates)]
+        self.info = info
+
+    def forecast(self, kpi:KPI, model:Predictor) -> pd.DataFrame:
+        train = kpi.extract(self.train_prices, self.train_info, self.train_days)
+        train = train.asfreq("D")
+        prediction = model.forecast(train, self.dates)
+
+        assert prediction.index.equals(self.dates), "Prediction index must match the requested dates"
+        assert prediction.columns.equals(train.columns), "Prediction columns must match the train columns"
+
+        return prediction
+
+    def fullforecast(self, kpi:KPI, model:Predictor) -> SeerResult:
+        obs: pd.DatetimeIndex = self.test_prices.index.get_level_values("Date").unique() # type: ignore
+        missing = self.dates.difference(obs)
+
+        assert missing.empty, f"Missing dates in test prices: {missing.strftime('%Y-%m-%d').tolist()}"
+
+        prediction = self.forecast(kpi, model)
+        actual = kpi.extract(self.test_prices, self.info, self.dates)
+        scores = kpi.score(prediction, actual)
+        return SeerResult(forecast=prediction, actual=actual, scores=scores)
