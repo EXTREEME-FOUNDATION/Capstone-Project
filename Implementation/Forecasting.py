@@ -30,9 +30,6 @@ class KPI(ABC):
     def score(self, forecast: pd.Series, actual: pd.Series) -> dict[Metric, float]:
         """This method will score the forecast against the actual values (e.g.: RMSE; Accuracy)"""
 
-    @abstractmethod
-    def interpret(self, forecast: pd.Series) -> pd.Series:
-        """This method will interpret the forecast (e.g.: for regression, output might be scaled; for classification, output might be cutoff at 0.5 etc...)"""
 
 class BinaryKPI(KPI):
     """Another abstract class that represents a KPI that is binary"""
@@ -41,19 +38,15 @@ class BinaryKPI(KPI):
 
     def decision(self, forecast: pd.Series) -> pd.Series:
         """This is external from the score method, so It can be overridden later"""
-        return (forecast >= self.threshold).astype(int)
+        return forecast >= self.threshold
 
     def score(self, forecast, actual):
         """This method will score the forecast against the actual values (e.g.: RMSE; Accuracy)"""
         assert forecast.index.equals(actual.index), "Forecast and actual must have the same index"
         assert forecast.shape == actual.shape, "Forecast and actual must have the same shape"
         return {
-            Metric.Accuracy: (self.decision(forecast)).mean()
+            Metric.Accuracy: (self.decision(forecast) == actual).mean()
         }
-
-    def interpret(self, forecast):
-        """This method will interpret the forecast (e.g.: for regression, output might be scaled; for classification, output might be cutoff at 0.5 etc...)"""
-        return forecast
 
 class NumericKPI(KPI):
     """Another abstract class that represents a KPI that is numeric"""
@@ -68,9 +61,6 @@ class NumericKPI(KPI):
             Metric.MAE: (forecast - actual).abs().mean(),
         }
 
-    def interpret(self, forecast):
-        """This method will interpret the forecast (e.g.: for regression, output might be scaled; for classification, output might be cutoff at 0.5 etc...)"""
-        return forecast
 
 class EmoteKPI(BinaryKPI):
     """This KPI is the daily emote availability in the shop."""
