@@ -3,6 +3,7 @@ from dataclasses import dataclass
 import pandas as pd
 from typing import Any, Callable, Optional
 from enum import Enum, auto
+import numpy as np
 
 class Metric(Enum):
     """Just used for keeping track of the available metrics"""
@@ -27,7 +28,7 @@ class KPI(ABC):
 
 
     @abstractmethod
-    def score(self, forecast: pd.Series, actual: pd.Series) -> dict[Metric, float]:
+    def score(self, forecast: pd.DataFrame, actual: pd.DataFrame) -> dict[Metric, float]:
         """This method will score the forecast against the actual values (e.g.: RMSE; Accuracy)"""
 
 
@@ -36,7 +37,7 @@ class BinaryKPI(KPI):
 
     threshold:float = 0.5
 
-    def decision(self, forecast: pd.Series) -> pd.Series:
+    def decision(self, forecast: pd.DataFrame) -> pd.DataFrame:
         """This is external from the score method, so It can be overridden later"""
         return forecast >= self.threshold
 
@@ -44,8 +45,12 @@ class BinaryKPI(KPI):
         """This method will score the forecast against the actual values (e.g.: RMSE; Accuracy)"""
         assert forecast.index.equals(actual.index), "Forecast and actual must have the same index"
         assert forecast.shape == actual.shape, "Forecast and actual must have the same shape"
+        assert not forecast.empty, "Forecast is empty"
+        assert (forecast.ge(0) & forecast.le(1)).fillna(False).to_numpy().all(), "Forecast must be between 0 and 1"
+        assert actual.isin([0, 1]).to_numpy().all(), "Actual must be binary (0 or 1)"
+
         return {
-            Metric.Accuracy: (self.decision(forecast) == actual).mean()
+            Metric.Accuracy: float(self.decision(forecast).eq(actual).to_numpy().mean())
         }
 
 class NumericKPI(KPI):
@@ -55,10 +60,15 @@ class NumericKPI(KPI):
         """This method will score the forecast against the actual values (e.g.: RMSE; Accuracy)"""
         assert forecast.index.equals(actual.index), "Forecast and actual must have the same index"
         assert forecast.shape == actual.shape, "Forecast and actual must have the same shape"
+        assert not forecast.empty, "Forecast is empty"
+
+
+        forecast = forecast.to_numpy(na_value=np.nan)
+        actual = actual.to_numpy(na_value=np.nan)
 
         return {
-            Metric.RMSE: ((forecast - actual) ** 2).mean() ** 0.5,
-            Metric.MAE: (forecast - actual).abs().mean(),
+            Metric.RMSE: float(np.sqrt(np.square(forecast - actual).mean())),
+            Metric.MAE: float(np.abs(forecast - actual).mean()),
         }
 
 
@@ -74,7 +84,7 @@ class EmoteKPI(BinaryKPI):
         assert not self.item_keys.empty, "Item keys are empty!"
 
     def extract(self, prices: pd.DataFrame, info: pd.DataFrame, days:pd.DatetimeIndex) -> pd.DataFrame:
-        available = prices.reset_index()
+        available = prices.sort_index().reset_index()
         occurrences = available.loc[
             available["ItemKey"].isin(self.item_keys),
             ["Date", "ItemKey"]
@@ -91,7 +101,7 @@ class EmoteKPI(BinaryKPI):
 
 def daily_prices(prices: pd.DataFrame) -> pd.Series:
     """This is a helper function that will extract daily prices from the prices dataframe"""
-    offerings = prices.reset_index()
+    offerings = prices.sort_index().reset_index()
 
     assert not offerings[["Date", "ItemKey", "Price"]].isna().any().any(), "Prices dataframe contains NaN values in Date, ItemKey or Price columns"
     assert not (offerings["Price"] < 0).any(), "Prices dataframe contains negative prices"

@@ -1,6 +1,8 @@
 # Capstone-Project
 The Capstone Project (FH)
 
+Data from [itemshop.gg](https://itemshop.gg/fortnite)
+
 ![Spinning Fish](spinning-fish-3916594290.gif)
 
 ![OIIAOIIA](Te9X7G-2222241052.gif)

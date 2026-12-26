@@ -291,11 +291,11 @@ class FortniteDataset:
         for date in data.keys():
             for section in data[date]["data"]["shop"]["sections"]:
                 for item in section["items"]:
-                    Prices_dict[priclen] = [date,item["itemKey"],section["title"], item["price"]["amount"]]
-                    priclen += 1
                     if item["itemKey"] is None:
                         item["itemKey"] = f"unnamed_item_{unnamed_item}"
                         unnamed_item += 1
+                    Prices_dict[priclen] = [date,item["itemKey"],section["title"], item["price"]["amount"]]
+                    priclen += 1
                     info_dict[item["itemKey"]] = [item["name"], item["type"], item["rarity"]["name"] if item["rarity"] is not None else None]
 
         Prices = self.df.from_dict(Prices_dict, orient="index", columns=["Date", "ItemKey", "Section", "Price"])
