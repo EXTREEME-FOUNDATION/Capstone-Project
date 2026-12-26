@@ -18,6 +18,7 @@ class FortniteDataset:
     from pandas import DataFrame as df
     from PIL import Image as PilImage
     from io import BytesIO
+    import json
     # Up to 600 requests a minute per key
     # -> 10 requests per second
     # -> I'll cap it at 5 requests per second to be safe
@@ -289,10 +290,17 @@ class FortniteDataset:
         unnamed_item = 0
         priclen = 0
         for date in data.keys():
-            for section in data[date]["data"]["shop"]["sections"]:
-                for item in section["items"]:
-                    if item["itemKey"] is None:
-                        item["itemKey"] = f"unnamed_item_{unnamed_item}"
+            for section_idx, section in enumerate(data[date]["data"]["shop"]["sections"]):
+                for item_idx, item in enumerate(section["items"]):
+                    item_key = item.get("itemKey")
+                    if item_key is None:
+                        name = (item.get("name") or "").strip()
+                        item_type = (item.get("type") or "").strip()
+
+                        if name and item_type:
+                            item_key = "fallback:" + self.json.dumps([name, item_type], ensure_ascii=False)
+                        else:
+                            item_key = f"anonymous:{date:%Y-%m-%d}:{section_idx}:{item_idx}"
                         unnamed_item += 1
                     Prices_dict[priclen] = [date,item["itemKey"],section["title"], item["price"]["amount"]]
                     priclen += 1
@@ -302,6 +310,7 @@ class FortniteDataset:
         Info = self.df.from_dict(info_dict, orient="index", columns=["Name", "Type", "Rarity"])
         Prices = Prices.set_index(["Date", "ItemKey"])
         Info.index.name = "ItemKey"
+        self.log.warning(f"{unnamed_item} Items found without ItemKey!") if unnamed_item > 0 else None
         return Prices, Info
 
     def fetch_data(self,

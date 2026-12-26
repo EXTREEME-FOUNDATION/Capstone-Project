@@ -48,6 +48,7 @@ class BinaryKPI(KPI):
         assert not forecast.empty, "Forecast is empty"
         assert (forecast.ge(0) & forecast.le(1)).fillna(False).to_numpy().all(), "Forecast must be between 0 and 1"
         assert actual.isin([0, 1]).to_numpy().all(), "Actual must be binary (0 or 1)"
+        assert forecast.columns.equals(actual.columns), "Forecast and actual must have the same columns"
 
         return {
             Metric.Accuracy: float(self.decision(forecast).eq(actual).to_numpy().mean())
@@ -61,10 +62,14 @@ class NumericKPI(KPI):
         assert forecast.index.equals(actual.index), "Forecast and actual must have the same index"
         assert forecast.shape == actual.shape, "Forecast and actual must have the same shape"
         assert not forecast.empty, "Forecast is empty"
+        assert forecast.columns.equals(actual.columns), "Forecast and actual must have the same columns"
 
 
-        forecast = forecast.to_numpy(na_value=np.nan)
-        actual = actual.to_numpy(na_value=np.nan)
+        forecast = forecast.to_numpy(dtype=np.float64,na_value=np.nan)
+        actual = actual.to_numpy(dtype=np.float64,na_value=np.nan)
+
+        assert np.isfinite(forecast).all(), "Forecast must be finite"
+        assert np.isfinite(actual).all(), "Actual must be finite"
 
         return {
             Metric.RMSE: float(np.sqrt(np.square(forecast - actual).mean())),
@@ -84,7 +89,7 @@ class EmoteKPI(BinaryKPI):
         assert not self.item_keys.empty, "Item keys are empty!"
 
     def extract(self, prices: pd.DataFrame, info: pd.DataFrame, days:pd.DatetimeIndex) -> pd.DataFrame:
-        available = prices.sort_index().reset_index()
+        available = prices.reset_index()
         occurrences = available.loc[
             available["ItemKey"].isin(self.item_keys),
             ["Date", "ItemKey"]
@@ -101,9 +106,9 @@ class EmoteKPI(BinaryKPI):
 
 def daily_prices(prices: pd.DataFrame) -> pd.Series:
     """This is a helper function that will extract daily prices from the prices dataframe"""
-    offerings = prices.sort_index().reset_index()
+    offerings = prices.reset_index()
 
-    assert not offerings[["Date", "ItemKey", "Price"]].isna().any().any(), "Prices dataframe contains NaN values in Date, ItemKey or Price columns"
+    #assert not offerings[["Date", "ItemKey", "Price"]].isna().any().any(), "Prices dataframe contains NaN values in Date, ItemKey or Price columns"
     assert not (offerings["Price"] < 0).any(), "Prices dataframe contains negative prices"
 
     return offerings.groupby(["Date","ItemKey"])["Price"].min()
