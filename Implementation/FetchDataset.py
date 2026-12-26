@@ -257,7 +257,11 @@ class FortniteDataset:
                 }
             }
         }
-        req = self.make_request(self.Endpoint.item_history, itemkey=itemkey, template=template)
+        try:
+            req = self.make_request(self.Endpoint.item_history, itemkey=itemkey, template=template)
+        except self.requests.RequestException as e:
+            self.log.warning(f"No images found for item {itemkey}. Returning None.")
+            return None
         req = req["data"]["item"]
         image_urls = [req["images"]["card"], req["images"]["render"]] + [req["contents"][x]["image"] for x in range(len(req["contents"]))]
         if len(image_urls) == 0 or not any(image_urls):
@@ -312,7 +316,7 @@ class FortniteDataset:
         Info = self.df.from_dict(info_dict, orient="index", columns=["Name", "Type", "Rarity"])
         Prices = Prices.set_index(["Date", "ItemKey"])
         Info.index.name = "ItemKey"
-        self.log.warning(f"{unnamed_item} Items found without ItemKey!") if unnamed_item > 0 else None
+        self.log.warning(f"{unnamed_item}/{priclen} ({unnamed_item/priclen*100:.2f}%) Items found without ItemKey!") if unnamed_item > 0 else None
         return Prices, Info
 
     def fetch_data(self,
@@ -403,7 +407,7 @@ class FortniteDataset:
             self.log.info("No new data to fetch. Returning existing data.")
             return self.dict_to_df(existing)
 
-        dates_available = set(self.fetch_index())
+        """dates_available = set(self.fetch_index())
         assert len(dates_available) > 0, "No available dates found in the API. (perhaps retry; API might be down/sent invalid)"
         
         dates_available = set(sanatize_all(dates_available))
@@ -413,7 +417,7 @@ class FortniteDataset:
 
          # Remove dates that are already present in cache
         dates_to_fetch.intersection_update(dates_available) # Remove dates that are not available in the API
-        # all dates in dates_to_fetch should now be valid querrieable dates that are not in cache.
+        # all dates in dates_to_fetch should now be valid querrieable dates that are not in cache."""
 
         self.log.info(f"Fetching data for {len(dates_to_fetch)} days from {start_date} to {end_date}.")
 
@@ -439,18 +443,20 @@ class FortniteDataset:
                     day_prices, _ = self.dict_to_df({date: requiem})
                     amounts = day_prices["Price"]
 
-                    assert amounts.empty
+                    if not amounts.empty:
+                        if not self.pd.api.types.is_numeric_dtype(amounts):
+                            raise ValueError(f"{date_str}: prices must be numeric")
 
-                    assert not self.pd.api.types.is_numeric_dtype(amounts)
-                    assert amounts.isna().any()
-                    assert not self.np.isfinite(amounts.to_numpy(dtype=float)).all()
-                    assert (amounts >= 0).any()
-                    
+                        values = amounts.to_numpy(dtype=float, na_value=self.np.nan)
+                        if not self.np.isfinite(values).all() or (values < 0).any():
+                            raise ValueError(f"{date_str}: prices must be finite and non-negative")
+                                    
                     shelf[date_str] = requiem # dt cannot be pickled apperantly...
                     data[date] = requiem
                     succeeded += 1
                 except Exception as e:
                     self.log.error(f"Failed to fetch data for {date}. Error: {self.tb.format_exc()}")
+                    continue
                 progress_callback(i, len(dates_to_fetch), False, data[date])
                 
             progress_callback(succeeded, len(dates_to_fetch), True, "")

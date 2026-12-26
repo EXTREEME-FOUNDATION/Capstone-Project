@@ -29,11 +29,12 @@ class Callback:
 
 class ProgressBar(Callback):
     """Displays a progress bar for the solver."""
-    def __init__(self, title:str|None="Progress", update_every:int|None=None, close_on_complete=False, show_immediately: bool = False):
+    def __init__(self, title:str|None="Progress", update_every:int|None=None, close_on_complete=False, show_immediately: bool = False, unit="days"):
         super().__init__()
         self.progress = None
         self._title = title
         self.function = self._new_function
+        self.unit = unit
         self.update_every = update_every
         self.close_on_complete = close_on_complete
         if show_immediately:
@@ -53,7 +54,7 @@ class ProgressBar(Callback):
     def initialize(self):
         if self.progress is None:
             display(Markdown(f"### {self.title}")) if self.title is not None else None
-            self.progress = tqdm(total=1, desc=self.title, unit="epoch")
+            self.progress = tqdm(total=1, desc=self.title, unit=self.unit)
         
 
     def _new_function(self, current: int, total: int, stop: bool, value: Any) -> bool:
