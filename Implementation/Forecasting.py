@@ -26,6 +26,8 @@ class KPI(ABC):
         The return will be a Dataframe consisting of row for each day in the given days and one column per target (e.g.: in case of One-hot encoding, there will be one binary column per item)
         days is a DatetimeIndex. (This is to ensure that only valid, non-absent days are used)"""
 
+    def __call__(self, prices: pd.DataFrame, info: pd.DataFrame, days:pd.DatetimeIndex) -> pd.DataFrame:
+        return self.extract(prices, info, days)
 
     @abstractmethod
     def score(self, forecast: pd.DataFrame, actual: pd.DataFrame) -> dict[Metric, float]:
@@ -108,7 +110,7 @@ def daily_prices(prices: pd.DataFrame) -> pd.Series:
     """This is a helper function that will extract daily prices from the prices dataframe"""
     offerings = prices.reset_index()
 
-    #assert not offerings[["Date", "ItemKey", "Price"]].isna().any().any(), "Prices dataframe contains NaN values in Date, ItemKey or Price columns"
+    assert not offerings[["Date", "ItemKey", "Price"]].isna().any().any(), "Prices dataframe contains NaN values in Date, ItemKey or Price columns"
     assert not (offerings["Price"] < 0).any(), "Prices dataframe contains negative prices"
 
     return offerings.groupby(["Date","ItemKey"])["Price"].min()
@@ -143,6 +145,34 @@ class MaxItemsForBudget(NumericKPI):
 
 class Predictor(ABC):
     """This class represents a predictor, aka a model that will produce a forecast for a set of future dates. (This is an abstract class)"""
+
+    @abstractmethod
+    def forecast(self, train:pd.DataFrame, dates:pd.DatetimeIndex) -> pd.DataFrame:
+        """Return one row per requested date, with the same columns as train."""
+
+class SeasonalNaivePredictor(Predictor):
+    """This is a test predictor that will use seasonal naive """
+
+    def __init__(self, period:int = 6):
+        assert isinstance(period, int) and period > 0, "Period must be a positive integer"
+        self.period:int = period
+
+    def forecast(self, train:pd.DataFrame, dates:pd.DatetimeIndex) -> pd.DataFrame:
+        assert not train.empty and isinstance(train.index, pd.DatetimeIndex), "Train dataframe must be non-empty and have a DatetimeIndex"
+        assert not train.index.hasnans and train.index.is_unique, "Train dataframe index must not have NaNs and must be unique"
+
+        ctoff = train.index.max()
+        assert not dates.hasnans and dates.is_unique and (dates > ctoff).all(), "Dates must not have NaNs, must be unique and must be after the last date in train"
+
+        season_dates = pd.date_range(end=ctoff, periods=self.period, freq="D")
+        last_season = train.reindex(season_dates)
+        assert not last_season.isna().any().any(), "Train dataframe does not have enough data for the requested period"
+        days_next = (dates - ctoff).days
+        positions = (days_next - 1) % self.period
+        res = last_season.iloc[positions].copy()
+        res.index = dates
+        
+        return res
 
 class Seer:
     """This class will prepare the data / handle splitting and use the predictor to make a forecast."""

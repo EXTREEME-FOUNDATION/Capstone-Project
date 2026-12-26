@@ -302,9 +302,9 @@ class FortniteDataset:
                         else:
                             item_key = f"anonymous:{date:%Y-%m-%d}:{section_idx}:{item_idx}"
                         unnamed_item += 1
-                    Prices_dict[priclen] = [date,item["itemKey"],section["title"], item["price"]["amount"]]
+                    Prices_dict[priclen] = [date,item_key,section["title"], item["price"]["amount"]]
                     priclen += 1
-                    info_dict[item["itemKey"]] = [item["name"], item["type"], item["rarity"]["name"] if item["rarity"] is not None else None]
+                    info_dict[item_key] = [item["name"], item["type"], item["rarity"]["name"] if item["rarity"] is not None else None]
 
         Prices = self.df.from_dict(Prices_dict, orient="index", columns=["Date", "ItemKey", "Section", "Price"])
         Info = self.df.from_dict(info_dict, orient="index", columns=["Name", "Type", "Rarity"])
