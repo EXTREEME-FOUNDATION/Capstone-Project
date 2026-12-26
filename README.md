@@ -14,6 +14,7 @@ Data from [itemshop.gg](https://itemshop.gg/fortnite)
 
 ## KPI
 easy: Average price for shop / how many items can I buy for X VBucks / How much money do I have to spend for the entire shop
+
 medium: (One Hot encoding) when items are going to be at the store in a certain day
 
 ## Work

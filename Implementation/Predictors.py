@@ -1,0 +1,107 @@
+import numpy as np
+import pandas as pd
+from numpy.lib.stride_tricks import sliding_window_view
+from xgboost import XGBClassifier, XGBRegressor
+
+from .Forecasting import Predictor, KPI, BinaryKPI, NumericKPI, Metric # type: ignore
+
+
+class SeasonalNaivePredictor(Predictor):
+    """This is a test predictor that will use seasonal naive """
+
+    def __init__(self, period:int = 7):
+        assert isinstance(period, int) and period > 0, "Period must be a positive integer"
+        self.period:int = period
+
+    def forecast(self, train:pd.DataFrame, dates:pd.DatetimeIndex) -> pd.DataFrame:
+        assert not train.empty and isinstance(train.index, pd.DatetimeIndex), "Train dataframe must be non-empty and have a DatetimeIndex"
+        assert not train.index.hasnans and train.index.is_unique, "Train dataframe index must not have NaNs and must be unique"
+
+        ctoff = train.index.max()
+        assert not dates.hasnans and dates.is_unique and (dates > ctoff).all(), "Dates must not have NaNs, must be unique and must be after the last date in train"
+
+        season_dates = pd.date_range(end=ctoff, periods=self.period, freq="D")
+        last_season = train.reindex(season_dates)
+        assert not last_season.isna().any().any(), "Train dataframe does not have enough data for the requested period"
+        days_next = (dates - ctoff).days
+        positions = (days_next - 1) % self.period
+        res = last_season.iloc[positions].copy()
+        res.index = dates
+
+        return res
+
+
+class XGBoostPredictor(Predictor):
+    """Fit one pooled next-day model per KPI and recursively forecast ahead.
+    
+    WARNING: THIS CODE IS AI-GENERATED.
+    FOR VALIDATION ONLY."""
+
+    def __init__(
+        self,
+        lookback: int = 7,
+        *,
+        binary: bool = False,
+        n_estimators: int = 80,
+        max_depth: int = 2,
+        learning_rate: float = 0.05,
+    ):
+        if not isinstance(lookback, int) or lookback < 1:
+            raise ValueError("lookback must be a positive number of days")
+        self.lookback = lookback
+        self.binary = binary
+        self.params = dict(n_estimators=n_estimators, max_depth=max_depth,
+                           learning_rate=learning_rate, random_state=42, n_jobs=1)
+
+    def forecast(self, train: pd.DataFrame, dates: pd.DatetimeIndex) -> pd.DataFrame:
+        if train.empty or not isinstance(train.index, pd.DatetimeIndex):
+            raise ValueError("Expected daily training data with a DatetimeIndex")
+        if train.index.hasnans or not train.index.is_unique or not train.columns.is_unique:
+            raise ValueError("Training dates and target labels must be unique and dates present")
+        if not train.index.equals(train.index.normalize()):
+            raise ValueError("Expected training dates at midnight")
+        train = train.sort_index().asfreq("D")
+        if (dates.empty or dates.hasnans or not dates.is_unique
+                or not dates.equals(dates.normalize()) or (dates <= train.index[-1]).any()):
+            raise ValueError("Expected unique future dates at midnight")
+
+        values = train.to_numpy(dtype=float, na_value=np.nan)
+        if np.isinf(values).any():
+            raise ValueError("Training data contains infinite values")
+        if self.binary and not np.isin(values[~np.isnan(values)], [0, 1]).all():
+            raise ValueError("Binary mode requires 0/1 observations")
+        if len(train) <= self.lookback:
+            raise ValueError(f"Need at least {self.lookback + 1} days to form a training example")
+
+        # Each example belongs to one target: its last L days, then its next day.
+        width = self.lookback + 1
+        windows = sliding_window_view(values.T, width, axis=1).reshape(-1, width)
+        complete = windows[~np.isnan(windows).any(axis=1)]
+        if len(complete) == 0:
+            raise ValueError("No complete lag windows available for training")
+        X, y = complete[:, :-1], complete[:, -1]
+        history = values[-self.lookback:].T.copy()
+        if np.isnan(history).any():
+            raise ValueError("Every target needs a complete final lag window")
+
+        horizon = pd.date_range(train.index[-1] + pd.DateOffset(days=1), dates.max(), freq="D")
+        predictions = np.empty((len(horizon), train.shape[1]))
+        if np.all(y == y[0]):
+            predictions.fill(y[0])
+        else:
+            if self.binary:
+                model = XGBClassifier(objective="binary:logistic", **self.params)
+            else:
+                model = XGBRegressor(objective="reg:squarederror", **self.params)
+            model.fit(X, y)
+
+            for step in range(len(horizon)):
+                if self.binary:
+                    next_day = model.predict_proba(history)[:, 1]
+                else:
+                    next_day = model.predict(history)
+                predictions[step] = next_day
+                history = np.column_stack((history[:, 1:], next_day))
+
+        result = pd.DataFrame(predictions, index=horizon, columns=train.columns)
+        return result.loc[dates].set_axis(dates)

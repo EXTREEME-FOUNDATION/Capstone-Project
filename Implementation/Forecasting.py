@@ -151,29 +151,6 @@ class Predictor(ABC):
     def forecast(self, train:pd.DataFrame, dates:pd.DatetimeIndex) -> pd.DataFrame:
         """Return one row per requested date, with the same columns as train."""
 
-class SeasonalNaivePredictor(Predictor):
-    """This is a test predictor that will use seasonal naive """
-
-    def __init__(self, period:int = 7):
-        assert isinstance(period, int) and period > 0, "Period must be a positive integer"
-        self.period:int = period
-
-    def forecast(self, train:pd.DataFrame, dates:pd.DatetimeIndex) -> pd.DataFrame:
-        assert not train.empty and isinstance(train.index, pd.DatetimeIndex), "Train dataframe must be non-empty and have a DatetimeIndex"
-        assert not train.index.hasnans and train.index.is_unique, "Train dataframe index must not have NaNs and must be unique"
-
-        ctoff = train.index.max()
-        assert not dates.hasnans and dates.is_unique and (dates > ctoff).all(), "Dates must not have NaNs, must be unique and must be after the last date in train"
-
-        season_dates = pd.date_range(end=ctoff, periods=self.period, freq="D")
-        last_season = train.reindex(season_dates)
-        assert not last_season.isna().any().any(), "Train dataframe does not have enough data for the requested period"
-        days_next = (dates - ctoff).days
-        positions = (days_next - 1) % self.period
-        res = last_season.iloc[positions].copy()
-        res.index = dates
-
-        return res
 
 @dataclass
 class SeerResult:
