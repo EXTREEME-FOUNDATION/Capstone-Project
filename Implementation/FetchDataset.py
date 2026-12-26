@@ -329,7 +329,8 @@ class FortniteDataset:
                    timespan:tuple[dt, dt]|None = None,
                    force_update:bool = False,
                    progress_callback:Callback=NoCallback(),
-                   load_last_days:int = 30) -> tuple[df, df]:
+                   load_last_days:int = 30,
+                   ignore_failed:bool = False) -> tuple[df, df]:
         """This function will fetch the Fortnite dataset from the API and save it to a file under the given path
         The full path of the file will be returned.
         timespan: tuple[dt, dt] | None: A tuple containing the start and end dates for the data to be fetched.
@@ -428,7 +429,7 @@ class FortniteDataset:
         self.log.info(f"Fetching data for {len(dates_to_fetch)} days from {start_date} to {end_date}.")
 
         
-        failed = 0
+        failed_dates = []
         with self.shelve.open(str(self.data_dir / "cache.shelf"), "c") as shelf:
             data = {}
             self.log.info(f"Fetching data for {len(dates_to_fetch)} days from {start_date} to {end_date}.")
@@ -462,7 +463,7 @@ class FortniteDataset:
                     succeeded += 1
                 except Exception as e:
                     self.log.error(f"Failed to fetch data for {date}. Error: {self.tb.format_exc()}")
-                    failed += 1
+                    failed_dates.append(date)
                     continue
                 progress_callback(i, len(dates_to_fetch), False, data[date])
                 
@@ -471,8 +472,11 @@ class FortniteDataset:
         self.log.info(f"Finished fetching data for {succeeded}/{len(dates_to_fetch)} days from {start_date} to {end_date}.")
         data = existing | data # Merge
 
-        self.log.info(f"Failed requests: {failed}/{len(dates_to_fetch)} ({failed/len(dates_to_fetch)*100:.2f}%)")
+        if failed_dates:
+            self.log.info(f"Failed requests: {len(failed_dates)}/{len(dates_to_fetch)} ({len(failed_dates)/len(dates_to_fetch)*100:.2f}%)")
 
+            if not ignore_failed:
+                raise RuntimeError(failed_dates)
 
 
         
