@@ -5,10 +5,15 @@ from typing import Any, Callable, Optional
 from enum import Enum, auto
 import numpy as np
 import matplotlib.pyplot as plt
+from sklearn.metrics import precision_recall_fscore_support
 
 class Metric(Enum):
     """Just used for keeping track of the available metrics"""
     Accuracy = auto()
+    Recall = auto()
+    F1 = auto()
+    Precision = auto()
+
     RMSE = auto()
     MAE = auto()
 
@@ -53,8 +58,18 @@ class BinaryKPI(KPI):
         assert actual.isin([0, 1]).to_numpy().all(), "Actual must be binary (0 or 1)"
         assert forecast.columns.equals(actual.columns), "Forecast and actual must have the same columns"
 
+        observed = actual.to_numpy(dtype=bool).ravel()
+        predicted = self.decision(forecast).to_numpy(dtype=bool).ravel()
+
+        precision, recall, f1, _ = precision_recall_fscore_support(
+            observed, predicted, average="binary", zero_division=0
+        )
+
         return {
-            Metric.Accuracy: float(self.decision(forecast).eq(actual).to_numpy().mean())
+            Metric.Accuracy: float((observed == predicted).mean()),
+            Metric.Precision: float(precision),
+            Metric.Recall: float(recall),
+            Metric.F1: float(f1),
         }
 
 class NumericKPI(KPI):

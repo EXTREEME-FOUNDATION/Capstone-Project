@@ -18,6 +18,8 @@ class FortniteDataset:
     from pandas import DataFrame as df
     from PIL import Image as PilImage
     from io import BytesIO
+    import pandas as pd
+    import numpy as np
     import json
     # Up to 600 requests a minute per key
     # -> 10 requests per second
@@ -173,10 +175,10 @@ class FortniteDataset:
             self.log.error(f"Failed to fetch data from {subrequest}. Status code: {response.status_code}. Response: {response.text}")
             raise self.requests.RequestException("Failed to fetch data from API.")
         elif response.status_code == 429:
-            self.log.warning(f"Rate limit exceeded! Waiting for 1m")
-            self.time.sleep(60)
-            req = self.make_request(subpath, date=date, itemkey=itemkey) # Retry the request
-            return req
+            wait_time = int(response.headers.get("Retry-After", 1))
+            self.log.warning(f"Rate limit exceeded! Waiting for {wait_time} seconds.")
+            self.time.sleep(wait_time)
+            return self.make_request(subpath, date=date, itemkey=itemkey) # Retry the request
         
 
 
@@ -402,7 +404,7 @@ class FortniteDataset:
             return self.dict_to_df(existing)
 
         dates_available = set(self.fetch_index())
-
+        assert len(dates_available) > 0, "No available dates found in the API. (perhaps retry; API might be down/sent invalid)"
         
         dates_available = set(sanatize_all(dates_available))
         existing_dates = set(sanatize_all(existing_dates))
@@ -428,13 +430,28 @@ class FortniteDataset:
                     requiem = self.make_request(self.Endpoint.game_history, date=date)
                     
                     # Save the data to cache
+
+                    #validate
+
+                    sections = requiem["data"]["shop"]["sections"]
+                    assert isinstance(sections, list), f"{date_str}: expected a list of shop sections"
+
+                    day_prices, _ = self.dict_to_df({date: requiem})
+                    amounts = day_prices["Price"]
+
+                    assert amounts.empty
+
+                    assert not self.pd.api.types.is_numeric_dtype(amounts)
+                    assert amounts.isna().any()
+                    assert not self.np.isfinite(amounts.to_numpy(dtype=float)).all()
+                    assert (amounts >= 0).any()
                     
                     shelf[date_str] = requiem # dt cannot be pickled apperantly...
                     data[date] = requiem
                     succeeded += 1
-                    progress_callback(i, len(dates_to_fetch), False, data[date])
                 except Exception as e:
                     self.log.error(f"Failed to fetch data for {date}. Error: {self.tb.format_exc()}")
+                progress_callback(i, len(dates_to_fetch), False, data[date])
                 
             progress_callback(succeeded, len(dates_to_fetch), True, "")
 
