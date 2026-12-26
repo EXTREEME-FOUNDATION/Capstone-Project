@@ -4,6 +4,7 @@ import pandas as pd
 from typing import Any, Callable, Optional
 from enum import Enum, auto
 import numpy as np
+import matplotlib.pyplot as plt
 
 class Metric(Enum):
     """Just used for keeping track of the available metrics"""
@@ -180,16 +181,20 @@ class SeerResult:
     forecast: pd.DataFrame
     actual: pd.DataFrame
     scores: dict[Metric, float]
+    KPI: Optional[KPI] = None
 
-    def plot(self, ax=None, title:str|None = None):
+    def plot(self, ax=None, title:str|None = None, **kwargs):
         """This method will plot the forecast and actual values"""
-        import matplotlib.pyplot as plt
+
+        if isinstance(self.KPI, BinaryKPI):
+            return
 
         if ax is None:
             fig, ax = plt.subplots(figsize=(10, 5))
 
-        self.forecast.plot(ax=ax, label="Forecast", color="orange")
-        self.actual.plot(ax=ax, label="Actual", color="blue")
+        for x in self.forecast.columns:
+            self.forecast[x].rename("Forecast").plot(ax=ax, color="orange", legend=True)
+            self.actual[x].rename("Actual").plot(ax=ax, color="blue", legend=True)
 
         ax.set_title(title or "Forecast vs Actual")
         ax.set_xlabel("Date")
@@ -237,4 +242,4 @@ class Seer:
         prediction = self.forecast(kpi, model)
         actual = kpi.extract(self.test_prices, self.info, self.dates)
         scores = kpi.score(prediction, actual)
-        return SeerResult(forecast=prediction, actual=actual, scores=scores)
+        return SeerResult(forecast=prediction, actual=actual, scores=scores, KPI=kpi)
