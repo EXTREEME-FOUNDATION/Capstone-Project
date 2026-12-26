@@ -90,6 +90,7 @@ class FortniteDataset:
                 }}},
         Endpoint.game_history:{
             "data": {
+                "shopDate": "",
                 "exact": True,
                 "shop":{
                     "itemCount": 0,
@@ -120,7 +121,8 @@ class FortniteDataset:
             api_key:str, # Api key (should Ideally be stored in a file somewhere)
             dataset:str = "fortnite", # game to pull the shop from
             logger:logging.Logger|None = None,
-            data_dir:Path = Path("data")
+            data_dir:Path = Path("data"),
+            recursion_limit:int = 8
         ):
         """Creates a new dataset fetcher for the Fortnite dataset.
         api_key: str: The API key to use for fetching the dataset.
@@ -143,13 +145,14 @@ class FortniteDataset:
             self.log = logger
         self.last_request = self.time.time()
         self.data_dir = data_dir / self.dataset
-
+        self.recursion_limit = recursion_limit
 
     def make_request(self,
                      subpath:Endpoint,
                      date:dt|None = None,
                      itemkey:str|None = None,
-                     template:dict|None = None
+                     template:dict|None = None,
+                     _depth:int = 0
         ) -> dict:
         """This function is used to make requests to the Fortnite API.
         It will handle the curl request and return the response as a JSON obj.
@@ -175,10 +178,13 @@ class FortniteDataset:
             self.log.error(f"Failed to fetch data from {subrequest}. Status code: {response.status_code}. Response: {response.text}")
             raise self.requests.RequestException("Failed to fetch data from API.")
         elif response.status_code == 429:
+            if _depth >= self.recursion_limit:
+                self.log.error(f"Recursion limit reached while fetching data from {subrequest}. Status code: {response.status_code}. Response: {response.text}")
+                raise self.requests.RequestException("Recursion limit reached while fetching data from API.")
             wait_time = int(response.headers.get("Retry-After", 1))
             self.log.warning(f"Rate limit exceeded! Waiting for {wait_time} seconds.")
             self.time.sleep(wait_time)
-            return self.make_request(subpath, date=date, itemkey=itemkey) # Retry the request
+            return self.make_request(subpath, date=date, itemkey=itemkey, template=template, _depth=_depth + 1) # Retry the request
         
 
 
@@ -422,7 +428,7 @@ class FortniteDataset:
         self.log.info(f"Fetching data for {len(dates_to_fetch)} days from {start_date} to {end_date}.")
 
         
-
+        failed = 0
         with self.shelve.open(str(self.data_dir / "cache.shelf"), "c") as shelf:
             data = {}
             self.log.info(f"Fetching data for {len(dates_to_fetch)} days from {start_date} to {end_date}.")
@@ -456,6 +462,7 @@ class FortniteDataset:
                     succeeded += 1
                 except Exception as e:
                     self.log.error(f"Failed to fetch data for {date}. Error: {self.tb.format_exc()}")
+                    failed += 1
                     continue
                 progress_callback(i, len(dates_to_fetch), False, data[date])
                 
@@ -464,6 +471,7 @@ class FortniteDataset:
         self.log.info(f"Finished fetching data for {succeeded}/{len(dates_to_fetch)} days from {start_date} to {end_date}.")
         data = existing | data # Merge
 
+        self.log.info(f"Failed requests: {failed}/{len(dates_to_fetch)} ({failed/len(dates_to_fetch)*100:.2f}%)")
 
 
 
