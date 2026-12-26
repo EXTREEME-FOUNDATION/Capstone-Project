@@ -9,26 +9,38 @@ from .Forecasting import Predictor, KPI, BinaryKPI, NumericKPI, Metric # type: i
 class SeasonalNaivePredictor(Predictor):
     """This is a test predictor that will use seasonal naive """
 
-    def __init__(self, period:int = 7):
+    def __init__(self, period:int = 7): # Initializing the SeasonalNaivePredictor
         assert isinstance(period, int) and period > 0, "Period must be a positive integer"
         self.period:int = period
+        # If the Predictor needs to be fitted / trained before forecasting, a fit method should be implemented and called if necessary.
 
     def forecast(self, train:pd.DataFrame, dates:pd.DatetimeIndex) -> pd.DataFrame:
+        """Forecast the next values using seasonal naive"""
+        # The asserts are just used to validate the input data; e.g.: They are optional!
+
+        # The input data looks like this:
+        # train: pd.DataFrame with every row being a date and every column being a KPI
+        # | date | kpi1 | kpi2 | ... |
+        # ...
+        # The dates are the future dates we want to predict, e.g.: all values to fill in the forecast horizon.
+        # [date1, date2, date3, ...]
+        # This is already passed as a DatetimeIndex, so it can just be used directly on a new series or dataframe.
+        # 
         assert not train.empty and isinstance(train.index, pd.DatetimeIndex), "Train dataframe must be non-empty and have a DatetimeIndex"
         assert not train.index.hasnans and train.index.is_unique, "Train dataframe index must not have NaNs and must be unique"
 
-        ctoff = train.index.max()
+        ctoff = train.index.max() # last date in the training data
         assert not dates.hasnans and dates.is_unique and (dates > ctoff).all(), "Dates must not have NaNs, must be unique and must be after the last date in train"
 
-        season_dates = pd.date_range(end=ctoff, periods=self.period, freq="D")
-        last_season = train.reindex(season_dates)
+        season_dates = pd.date_range(end=ctoff, periods=self.period, freq="D") # dates for the last season to use for forecasting (e.g.: the last 7 days if period=7 until the cutoff date)
+        last_season = train.reindex(season_dates) # reindex makes sure that the last season has the same index as the season_dates
         assert not last_season.isna().any().any(), "Train dataframe does not have enough data for the requested period"
-        days_next = (dates - ctoff).days
-        positions = (days_next - 1) % self.period
-        res = last_season.iloc[positions].copy()
-        res.index = dates
+        days_next = (dates - ctoff).days # number of days to forecast ahead for each date in the dates index
+        positions = (days_next - 1) % self.period # positions in the last season to use for each date in the dates index
+        res = last_season.iloc[positions].copy() # copy the values from the last season based on the calculated positions
+        res.index = dates # set the index of the result to the dates we want to forecast
 
-        return res
+        return res # return the forecasted values as a dataframe with the same structure as the train dataframe (ideally, we can chain this forever (e.g.: predict on the forecasted values again and again.))
 
 
 class XGBoostPredictor(Predictor):
