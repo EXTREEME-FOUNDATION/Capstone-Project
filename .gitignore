@@ -222,5 +222,8 @@ __marimo__/
 # The Key file for the API.
 secrets.key
 
+# The online data file previously fetched from the API.
+Online-data.key
+
 # Data folder (Temporarily ignored until the full run is completed.)
 data/*

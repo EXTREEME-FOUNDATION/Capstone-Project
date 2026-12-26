@@ -42,9 +42,9 @@ class XGBoostPredictor(Predictor):
         lookback: int = 7,
         *,
         binary: bool = False,
-        n_estimators: int = 80,
-        max_depth: int = 2,
-        learning_rate: float = 0.05,
+        n_estimators: int = 100,
+        max_depth: int = 5,
+        learning_rate: float = 0.1,
     ):
         if not isinstance(lookback, int) or lookback < 1:
             raise ValueError("lookback must be a positive number of days")

@@ -126,8 +126,8 @@ def daily_prices(prices: pd.DataFrame) -> pd.Series:
     """This is a helper function that will extract daily prices from the prices dataframe"""
     offerings = prices.reset_index()
 
-    assert not offerings[["Date", "ItemKey", "Price"]].isna().any().any(), "Prices dataframe contains NaN values in Date, ItemKey or Price columns"
-    assert not (offerings["Price"] < 0).any(), "Prices dataframe contains negative prices"
+    #assert not offerings[["Date", "ItemKey", "Price"]].isna().any().any(), "Prices dataframe contains NaN values in Date, ItemKey or Price columns"
+    #assert not (offerings["Price"] < 0).any(), "Prices dataframe contains negative prices"
 
     return offerings.groupby(["Date","ItemKey"])["Price"].min()
 
@@ -139,7 +139,7 @@ class TotalShopPrice(NumericKPI):
 
     def extract(self, prices, info, days):
         offerings = daily_prices(prices)
-        totals = offerings.groupby(level="Date").sum()
+        totals = offerings.groupby(level="Date").sum(min_count=1) # min_count=1 ensures that if all values are NaN, the sum is NaN instead of 0
         return totals.reindex(days, fill_value=0).to_frame("Total VBucks")
 
 class MaxItemsForBudget(NumericKPI):

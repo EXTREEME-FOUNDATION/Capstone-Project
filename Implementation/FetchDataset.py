@@ -1,6 +1,8 @@
 # This is the Dataset Fetcher for the Fortnite Dataset
 #
 #
+
+
 from .Callbacks import Callback, NoCallback # type: ignore
 
 class FortniteDataset:
@@ -21,6 +23,7 @@ class FortniteDataset:
     import pandas as pd
     import numpy as np
     import json
+    import shutil
     # Up to 600 requests a minute per key
     # -> 10 requests per second
     # -> I'll cap it at 5 requests per second to be safe
@@ -116,13 +119,15 @@ class FortniteDataset:
         Endpoint.game_history_index:{},
         Endpoint.item_history:{}
     }
+    shelves = ["cache", "ignored_dates", "image_cache"]
 
     def __init__(self,
             api_key:str, # Api key (should Ideally be stored in a file somewhere)
             dataset:str = "fortnite", # game to pull the shop from
             logger:logging.Logger|None = None,
             data_dir:Path = Path("data"),
-            recursion_limit:int = 8
+            recursion_limit:int = 8,
+            Online_data:str|None = None
         ):
         """Creates a new dataset fetcher for the Fortnite dataset.
         api_key: str: The API key to use for fetching the dataset.
@@ -135,6 +140,7 @@ class FortniteDataset:
             except Exception as e:
                 raise ValueError(f"API key is not valid and could not be read from file {api_key}. Error: {e}")
 
+        
         assert api_key != "" and api_key.startswith("isg_"), "Malformed API key!"
         self.api_key = api_key
         self.dataset = dataset
@@ -146,7 +152,57 @@ class FortniteDataset:
         self.last_request = self.time.time()
         self.data_dir = data_dir / self.dataset
         self.recursion_limit = recursion_limit
+        if Online_data is not None:
+            try:
+                with open(Online_data, "r") as f:
+                    online_data = f.read().strip()
+            except Exception as e:
+                raise ValueError(f"Online data is not valid and could not be read from file {Online_data}. Error: {e}")
+            for x in self.shelves:
+                if not (self.data_dir / f"{x}.shelf").exists():
+                    self.log.warning(f"Online data file provided and shelf is missing. Downloading data from shelf...")
+                    self.download_shelf(online_data, self.data_dir / f"{x}.shelf")
 
+    
+    def download_shelf(self, base_url: str, target: Path) -> bool:
+        """Return True if the shelf is ready, False if it isn't available yet."""
+        if target.exists():
+            return True
+
+        target.parent.mkdir(parents=True, exist_ok=True)
+        partial = target.with_suffix(".shelf.partial")
+        url = f"{base_url.rstrip('/')}/{target.name}"
+
+        try:
+            # Current layout: one complete file.
+            with self.requests.get(url, stream=True, timeout=60) as response:
+                if response.status_code != 404:
+                    response.raise_for_status()
+                    with partial.open("wb") as file:
+                        self.shutil.copyfileobj(response.raw, file)
+                    partial.replace(target)
+                    return True
+
+            # Split layout: append consecutive parts until the short final part.
+            with partial.open("wb") as file:
+                for i in range(11):
+                    with self.requests.get(f"{url}.part{i:02d}", stream=True, timeout=60) as response:
+                        if response.status_code == 404:
+                            return False
+                        response.raise_for_status()
+
+                        start = file.tell()
+                        self.shutil.copyfileobj(response.raw, file)
+                        if file.tell() - start < 60_000_000:
+                            break
+                else:
+                    return False
+
+            partial.replace(target)
+            return True
+        finally:
+            partial.unlink(missing_ok=True)
+                
     def make_request(self,
                      subpath:Endpoint,
                      date:dt|None = None,
@@ -404,11 +460,23 @@ class FortniteDataset:
             self.log.info("Force update enabled, ignoring cached data.")
             existing = {}
 
+        
+
         dates_to_fetch = set(sanatize_all(dates_to_fetch))
 
         existing_dates = set(existing.keys())
 
+        if ignore_failed:
+            with self.shelve.open(str(self.data_dir / "ignored_dates.shelf"), "c") as shelf:
+                for x in dates_to_fetch:
+                    if shelf.get(x.strftime("%Y-%m-%d"), None) is not None:
+                        self.log.debug(f"Ignoring previously failed date {x}.")
+                        existing_dates.add(x) # Add to existing dates so it won't be fetched again
+
         dates_to_fetch.difference_update(existing_dates)
+
+        
+
 
         if len(dates_to_fetch) == 0:
             self.log.info("No new data to fetch. Returning existing data.")
@@ -448,7 +516,7 @@ class FortniteDataset:
                     assert isinstance(sections, list), f"{date_str}: expected a list of shop sections"
 
                     day_prices, _ = self.dict_to_df({date: requiem})
-                    amounts = day_prices["Price"]
+                    amounts = day_prices["Price"].dropna()
 
                     if not amounts.empty:
                         if not self.pd.api.types.is_numeric_dtype(amounts):
@@ -477,6 +545,11 @@ class FortniteDataset:
 
             if not ignore_failed:
                 raise RuntimeError(failed_dates)
+            else:
+                with self.shelve.open(str(self.data_dir / "ignored_dates.shelf"), "c") as shelf:
+
+                    for date in failed_dates:
+                        shelf[date.strftime("%Y-%m-%d")] = "x"
 
 
         
