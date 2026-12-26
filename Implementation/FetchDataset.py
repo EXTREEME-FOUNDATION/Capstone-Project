@@ -161,7 +161,9 @@ class FortniteDataset:
             for x in self.shelves:
                 if not (self.data_dir / f"{x}.shelf").exists():
                     self.log.warning(f"Online data file provided and shelf is missing. Downloading data from shelf...")
-                    self.download_shelf(online_data, self.data_dir / f"{x}.shelf")
+                    resp = self.download_shelf(online_data, self.data_dir / f"{x}.shelf")
+                    if not resp:
+                        raise RuntimeError(f"Failed to download shelf! Please check the online datafile.")
 
     
     def download_shelf(self, base_url: str, target: Path) -> bool:
@@ -386,7 +388,8 @@ class FortniteDataset:
                    force_update:bool = False,
                    progress_callback:Callback=NoCallback(),
                    load_last_days:int = 30,
-                   ignore_failed:bool = False) -> tuple[df, df]:
+                   ignore_failed:bool = False,
+                   add_failed:bool = False) -> tuple[df, df]:
         """This function will fetch the Fortnite dataset from the API and save it to a file under the given path
         The full path of the file will be returned.
         timespan: tuple[dt, dt] | None: A tuple containing the start and end dates for the data to be fetched.
@@ -545,7 +548,7 @@ class FortniteDataset:
 
             if not ignore_failed:
                 raise RuntimeError(failed_dates)
-            else:
+            elif add_failed:
                 with self.shelve.open(str(self.data_dir / "ignored_dates.shelf"), "c") as shelf:
 
                     for date in failed_dates:
