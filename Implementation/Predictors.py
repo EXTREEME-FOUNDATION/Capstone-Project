@@ -10,6 +10,14 @@ from sklearn.linear_model import Ridge
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
 
+import logging 
+from neuralforecast import NeuralForecast
+from neuralforecast.models import KAN, MLP, NHITS
+
+#hide log training messages
+for _name in ["pytorch_lightning", "lightning", "lightning.pytorch", "lightning_fabric", "neuralforecast"]:
+    logging.getLogger(_name).setLevel(logging.ERROR)
+
 
 class SeasonalNaivePredictor(Predictor):
     """This is a test predictor that will use seasonal naive """
@@ -197,3 +205,45 @@ class RidgePredictor(Predictor):
             out[col] = history[len(values):]    #keep only the predicted days
 
         return out.loc[dates].set_axis(dates)
+
+
+
+class NeuralPredictor(Predictor):
+    """Shared code for all neuralforecast models. Subclasses only set model_class."""
+
+    model_class = None
+
+    def __init__(self, input_size=56, max_steps=300):
+        self.input_size = input_size #how many past days the model sees
+        self.max_steps = max_steps  #how long it trains
+
+    def forecast(self, train, dates):
+        train, horizon = prepare(train, dates)
+
+        #wide table -> long table with the columns ds, unique_id, y
+        long = train.rename_axis(index="ds", columns="unique_id").reset_index()
+        long = long.melt(id_vars="ds", var_name="unique_id", value_name="y")
+
+        model = self.model_class(
+            h=len(horizon), input_size=self.input_size, max_steps=self.max_steps,
+            num_lr_decays=3, scaler_type="robust", random_seed=42, accelerator="cpu",
+            enable_progress_bar=False, enable_model_summary=False,
+            enable_checkpointing=False, logger=False,
+        )
+        nf = NeuralForecast(models=[model], freq="D")
+        nf.fit(long)
+
+        #long table -> wide table again same columns as train
+        wide = nf.predict().pivot(index="ds", columns="unique_id", values=self.model_class.__name__)
+        out = wide.loc[dates, train.columns].astype(float)
+        out.columns = train.columns
+        return out.set_axis(dates)
+
+class NHITSPredictor(NeuralPredictor):
+    model_class = NHITS
+
+class MLPPredictor(NeuralPredictor):
+    model_class = MLP
+
+class KANPredictor(NeuralPredictor):
+    model_class = KAN
