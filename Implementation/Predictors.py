@@ -16,8 +16,6 @@ class SeasonalNaivePredictor(Predictor):
 
     def forecast(self, train:pd.DataFrame, dates:pd.DatetimeIndex) -> pd.DataFrame:
         """Forecast the next values using seasonal naive"""
-        # The asserts are just used to validate the input data; e.g.: They are optional!
-
         # The input data looks like this:
         # train: pd.DataFrame with every row being a date and every column being a KPI
         # | date | kpi1 | kpi2 | ... |
@@ -25,7 +23,9 @@ class SeasonalNaivePredictor(Predictor):
         # The dates are the future dates we want to predict, e.g.: all values to fill in the forecast horizon.
         # [date1, date2, date3, ...]
         # This is already passed as a DatetimeIndex, so it can just be used directly on a new series or dataframe.
-        # 
+        
+
+        # The asserts are just used to validate the input data; e.g.: They are optional!
         assert not train.empty and isinstance(train.index, pd.DatetimeIndex), "Train dataframe must be non-empty and have a DatetimeIndex"
         assert not train.index.hasnans and train.index.is_unique, "Train dataframe index must not have NaNs and must be unique"
 
@@ -77,6 +77,7 @@ class XGBoostPredictor(Predictor):
                 or not dates.equals(dates.normalize()) or (dates <= train.index[-1]).any()):
             raise ValueError("Expected unique future dates at midnight")
 
+
         values = train.to_numpy(dtype=float, na_value=np.nan)
         if np.isinf(values).any():
             raise ValueError("Training data contains infinite values")
@@ -88,10 +89,18 @@ class XGBoostPredictor(Predictor):
         # Each example belongs to one target: its last L days, then its next day.
         width = self.lookback + 1
         windows = sliding_window_view(values.T, width, axis=1).reshape(-1, width)
-        complete = windows[~np.isnan(windows).any(axis=1)]
-        if len(complete) == 0:
+        # Each window ends on the day whose value we want to predict.
+        target_dates = train.index[self.lookback:]
+
+        # windows is ordered by target column, then by date within that column.
+        weekdays = np.tile(target_dates.dayofweek.to_numpy(), train.shape[1])
+
+        valid = ~np.isnan(windows).any(axis=1)
+        if not valid.any():
             raise ValueError("No complete lag windows available for training")
-        X, y = complete[:, :-1], complete[:, -1]
+
+        X = np.column_stack((windows[valid, :-1], weekdays[valid]))
+        y = windows[valid, -1]
         history = values[-self.lookback:].T.copy()
         if np.isnan(history).any():
             raise ValueError("Every target needs a complete final lag window")
@@ -107,13 +116,16 @@ class XGBoostPredictor(Predictor):
                 model = XGBRegressor(objective="reg:squarederror", **self.params)
             model.fit(X, y)
 
-            for step in range(len(horizon)):
+            for step, day in enumerate(horizon):
+                weekdays = np.full(history.shape[0], day.dayofweek)
+                X_next = np.column_stack((history, weekdays))
+
                 if self.binary:
-                    next_day = model.predict_proba(history)[:, 1]
+                    next_day = model.predict_proba(X_next)[:, 1]
                 else:
-                    next_day = model.predict(history)
+                    next_day = model.predict(X_next)
+
                 predictions[step] = next_day
                 history = np.column_stack((history[:, 1:], next_day))
-
         result = pd.DataFrame(predictions, index=horizon, columns=train.columns)
         return result.loc[dates].set_axis(dates)

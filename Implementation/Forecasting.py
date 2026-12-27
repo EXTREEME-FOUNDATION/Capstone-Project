@@ -216,6 +216,7 @@ class Seer:
         self.info = info
 
     def forecast(self, kpi:KPI, model:Predictor) -> pd.DataFrame:
+        """This method will forecast the KPI using the given model and return the forecasted values as a df."""
         train = kpi.extract(self.train_prices, self.train_info, self.train_days)
         train = train.asfreq("D")
         prediction = model.forecast(train, self.dates)
@@ -226,6 +227,7 @@ class Seer:
         return prediction
 
     def fullforecast(self, kpi:KPI, model:Predictor) -> SeerResult:
+        """The fullforecast method is for forecasting a range of dates that are already available (e.g.: for scoring the model)"""
         obs: pd.DatetimeIndex = self.test_prices.index.get_level_values("Date").unique() # type: ignore
         missing = self.dates.difference(obs)
 
