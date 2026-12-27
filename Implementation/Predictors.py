@@ -5,6 +5,8 @@ from xgboost import XGBClassifier, XGBRegressor
 
 from .Forecasting import Predictor, KPI, BinaryKPI, NumericKPI, Metric # type: ignore
 
+from statsmodels.tsa.statespace.sarimax import SARIMAX
+
 
 class SeasonalNaivePredictor(Predictor):
     """This is a test predictor that will use seasonal naive """
@@ -130,4 +132,25 @@ class XGBoostPredictor(Predictor):
         result = pd.DataFrame(predictions, index=horizon, columns=train.columns)
         return result.loc[dates].set_axis(dates)
 
-    
+def prepare(train, dates):
+    """Fill missing days and list every future day up to the last requested date"""
+    train = train.sort_index().asfreq("D").astype(float).ffill()
+    horizon = pd.date_range(train.index[-1] + pd.Timedelta(days=1), dates.max(), freq="D")
+    return train, horizon
+
+class ARIMAPredictor(Predictor):
+    """Fits one ARIMA model per KPI column"""
+
+    def __init__(self, order=(1, 1, 1)):
+        self.order = order      #(p, d, q)
+
+    def forecast(self, train, dates):
+        train, horizon = prepare(train, dates)
+        #empty table: one row per future day, one column per KPI
+        out = pd.DataFrame(index=horizon, columns=train.columns, dtype=float)
+
+        for col in train.columns:
+            fit = SARIMAX(train[col], order=self.order).fit(disp=False)     #learn from past
+            out[col] = fit.forecast(len(horizon)).to_numpy()            #predict the future
+
+        return out.loc[dates].set_axis(dates)           #keep only the requested days
