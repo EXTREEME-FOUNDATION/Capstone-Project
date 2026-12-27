@@ -23,7 +23,7 @@ class SeasonalNaivePredictor(Predictor):
         # The dates are the future dates we want to predict, e.g.: all values to fill in the forecast horizon.
         # [date1, date2, date3, ...]
         # This is already passed as a DatetimeIndex, so it can just be used directly on a new series or dataframe.
-        
+
 
         # The asserts are just used to validate the input data; e.g.: They are optional!
         assert not train.empty and isinstance(train.index, pd.DatetimeIndex), "Train dataframe must be non-empty and have a DatetimeIndex"
@@ -129,3 +129,5 @@ class XGBoostPredictor(Predictor):
                 history = np.column_stack((history[:, 1:], next_day))
         result = pd.DataFrame(predictions, index=horizon, columns=train.columns)
         return result.loc[dates].set_axis(dates)
+
+    

@@ -6,6 +6,8 @@ from enum import Enum, auto
 import numpy as np
 import matplotlib.pyplot as plt
 from sklearn.metrics import precision_recall_fscore_support
+from pathlib import Path
+
 
 class Metric(Enum):
     """Just used for keeping track of the available metrics"""
@@ -215,7 +217,7 @@ class Seer:
         self.test_prices = prices.loc[dates.isin(self.dates)]
         self.info = info
 
-    def forecast(self, kpi:KPI, model:Predictor) -> pd.DataFrame:
+    def forecast(self, kpi:KPI, model:Predictor, filename:str|None = None, folder:Path|None = None) -> pd.DataFrame:
         """This method will forecast the KPI using the given model and return the forecasted values as a df."""
         train = kpi.extract(self.train_prices, self.train_info, self.train_days)
         train = train.asfreq("D")
@@ -223,6 +225,16 @@ class Seer:
 
         assert prediction.index.equals(self.dates), "Prediction index must match the requested dates"
         assert prediction.columns.equals(train.columns), "Prediction columns must match the train columns"
+
+        if filename is not None and filename != "": 
+            if folder is None:
+                folder = Path("out")
+            assert isinstance(folder, Path), "Folder must be a pathlib.Path object"
+            assert isinstance(filename, str), "Filename must be a string"
+
+            folder.mkdir(parents=True, exist_ok=True)
+
+            prediction.to_parquet(folder / (filename + ".parquet" if not filename.endswith(".parquet") else ""))
 
         return prediction
 
