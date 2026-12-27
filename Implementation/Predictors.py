@@ -6,6 +6,9 @@ from xgboost import XGBClassifier, XGBRegressor
 from .Forecasting import Predictor, KPI, BinaryKPI, NumericKPI, Metric # type: ignore
 
 from statsmodels.tsa.statespace.sarimax import SARIMAX
+from sklearn.linear_model import Ridge
+from sklearn.pipeline import make_pipeline
+from sklearn.preprocessing import StandardScaler
 
 
 class SeasonalNaivePredictor(Predictor):
@@ -154,3 +157,43 @@ class ARIMAPredictor(Predictor):
             out[col] = fit.forecast(len(horizon)).to_numpy()            #predict the future
 
         return out.loc[dates].set_axis(dates)           #keep only the requested days
+
+
+class RidgePredictor(Predictor):
+    """Ridge regression on the last days plus weekday, one model per KPI column"""
+
+    def __init__(self, lookback=28, alpha=100.0):
+        self.lookback = lookback    #how many past days the model sees
+        self.alpha = alpha          
+
+    def _features(self, history, day):
+        """Last 'lookback' values + the weekday as seven 0/1 columns"""
+        weekday = np.eye(7)[day.dayofweek]
+        return np.concatenate([history[-self.lookback:], weekday])
+
+    def forecast(self, train, dates):
+        train, horizon = prepare(train, dates)
+        out = pd.DataFrame(index=horizon, columns=train.columns, dtype=float)
+
+        for col in train.columns:
+            values = train[col].to_numpy()
+
+            #building the training table (past day -> next day)
+            X, y = [], []
+            for t in range(self.lookback, len(values)):
+                X.append(self._features(values[:t], train.index[t]))
+                y.append(values[t])
+
+            #scale the features, then fit the ridge
+            model = make_pipeline(StandardScaler(), Ridge(alpha=self.alpha))
+            model.fit(X, y)
+
+            #predict one day at a time and reuse each prediction as history
+            history = list(values)
+            for day in horizon:
+                prediction = model.predict([self._features(history, day)])[0]
+                history.append(prediction)
+
+            out[col] = history[len(values):]    #keep only the predicted days
+
+        return out.loc[dates].set_axis(dates)
