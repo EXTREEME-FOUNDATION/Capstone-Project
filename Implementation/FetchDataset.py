@@ -122,7 +122,7 @@ class FortniteDataset:
     shelves = ["cache", "ignored_dates", "image_cache"]
 
     def __init__(self,
-            api_key:str, # Api key (should Ideally be stored in a file somewhere)
+            api_key:str|None = None, # Api key (should Ideally be stored in a file somewhere)
             dataset:str = "fortnite", # game to pull the shop from
             logger:logging.Logger|None = None,
             data_dir:Path = Path("data"),
@@ -132,16 +132,18 @@ class FortniteDataset:
         """Creates a new dataset fetcher for the Fortnite dataset.
         api_key: str: The API key to use for fetching the dataset.
         dataset: str: The dataset to fetch. """
+        if api_key is not None:
 
-        if not api_key.startswith("isg_"):
-            try:
-                with open(api_key, "r") as f:
-                    api_key = f.read().strip()
-            except Exception as e:
-                raise ValueError(f"API key is not valid and could not be read from file {api_key}. Error: {e}")
+            if not api_key.startswith("isg_"):
+                try:
+                    with open(api_key, "r") as f:
+                        api_key = f.read().strip()
+                except Exception as e:
+                    raise ValueError(f"API key is not valid and could not be read from file {api_key}. Error: {e}")
 
-        
-        assert api_key != "" and api_key.startswith("isg_"), "Malformed API key!"
+            
+            assert api_key != "" and api_key.startswith("isg_"), "Malformed API key!"
+
         self.api_key = api_key
         self.dataset = dataset
         assert dataset in self.Shop, f"Invalid dataset! must be one of {self.Shop}. For Shame!"
@@ -222,6 +224,7 @@ class FortniteDataset:
         assert subpath in self.Endpoint, f"Invalid subpath! must be one of {self.Endpoint}"
         assert not (subpath == self.Endpoint.game_history and date is None), f"Date must be provided for this endpoint!"
         assert not (subpath == self.Endpoint.item_history and itemkey is None), f"Item key must be provided for this endpoint!"
+        assert self.api_key is not None, "API key must be provided to make requests!"
         subrequest = subpath.value.format(game=self.dataset, date=date.strftime("%Y-%m-%d") if date else "", itemKey=itemkey if itemkey else "")
 
         # Rate limit the requests
