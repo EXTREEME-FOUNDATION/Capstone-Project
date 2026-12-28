@@ -212,10 +212,21 @@ class NeuralPredictor(Predictor):
     """Shared code for all neuralforecast models. Subclasses only set model_class."""
 
     model_class = None
+    model_defaults = {
+        "input_size": 56,
+        "max_steps": 300,
+        "num_lr_decays": 3,
+        "scaler_type": 'robust',
+        "random_seed": 42,
+        "accelerator": 'cpu',
+        "enable_progress_bar": False,
+        "enable_model_summary": False,
+        "enable_checkpointing": False,
+        "logger": False,
+    }
 
-    def __init__(self, input_size=56, max_steps=300):
-        self.input_size = input_size #how many past days the model sees
-        self.max_steps = max_steps  #how long it trains
+    def __init__(self, **model_args):
+        self.model_args = model_args
 
     def forecast(self, train, dates):
         train, horizon = prepare(train, dates)
@@ -224,12 +235,7 @@ class NeuralPredictor(Predictor):
         long = train.rename_axis(index="ds", columns="unique_id").reset_index()
         long = long.melt(id_vars="ds", var_name="unique_id", value_name="y")
 
-        model = self.model_class(
-            h=len(horizon), input_size=self.input_size, max_steps=self.max_steps,
-            num_lr_decays=3, scaler_type="robust", random_seed=42, accelerator="cpu",
-            enable_progress_bar=False, enable_model_summary=False,
-            enable_checkpointing=False, logger=False,
-        )
+        model = self.model_class(h=len(horizon), **{**self.model_defaults, **self.model_args})
         nf = NeuralForecast(models=[model], freq="D")
         nf.fit(long)
 
