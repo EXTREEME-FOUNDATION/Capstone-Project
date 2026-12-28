@@ -3,6 +3,8 @@
 #
 
 
+
+
 from .Callbacks import Callback, NoCallback # type: ignore
 
 class FortniteDataset:
@@ -24,6 +26,7 @@ class FortniteDataset:
     import numpy as np
     import json
     import shutil
+    from tqdm.notebook import tqdm
     # Up to 600 requests a minute per key
     # -> 10 requests per second
     # -> I'll cap it at 5 requests per second to be safe
@@ -161,17 +164,26 @@ class FortniteDataset:
             except Exception as e:
                 raise ValueError(f"Online data is not valid and could not be read from file {Online_data}. Error: {e}")
             for x in self.shelves:
-                if not (self.data_dir / f"{x}.shelf").exists():
-                    self.log.warning(f"Online data file provided and shelf is missing. Downloading data from shelf...")
-                    resp = self.download_shelf(online_data, self.data_dir / f"{x}.shelf")
-                    if not resp:
-                        raise RuntimeError(f"Failed to download shelf! Please check the online datafile.")
+                with self.requests.get(online_data+f"/{x}.shelf.version", stream=True, timeout=60) as response:
+                    if response.status_code != 404:
+                        response.raise_for_status()
+                        local_verion, remote_version = None, None
+                        if (    not (self.data_dir / f"{x}.shelf.version").exists() or
+                                not (self.data_dir / f"{x}.shelf").exists() or
+                                ((local_version:=(self.data_dir / f"{x}.shelf.version").read_text().strip()) != (remote_version:=response.text.strip()))
+                            ):
+                            self.log.warning(f"Online data file provided and shelf version is {"outdated" if local_version != remote_version else "missing"} ({local_version} vs {remote_version}). Downloading new data from shelf...")
+                            resp = self.download_shelf(online_data, self.data_dir / f"{x}.shelf")
+                            if not resp:
+                                raise RuntimeError(f"Failed to download shelf! Please check the online datafile.")
+                            (self.data_dir / f"{x}.shelf.version").write_text(response.text.strip())
+                    else:
+                        self.log.warning(f"Online data file provided, but endpoint returned 404 for shelf version. Skipping shelf {x}.")
+                
 
     
     def download_shelf(self, base_url: str, target: Path) -> bool:
         """Return True if the shelf is ready, False if it isn't available yet."""
-        if target.exists():
-            return True
 
         target.parent.mkdir(parents=True, exist_ok=True)
         partial = target.with_suffix(".shelf.partial")
@@ -179,11 +191,13 @@ class FortniteDataset:
 
         try:
             # Current layout: one complete file.
-            with self.requests.get(url, stream=True, timeout=60) as response:
+            with self.requests.get(url, stream=True, timeout=60) as response, partial.open("wb") as file, self.tqdm(total=int(response.headers.get("Content-Length", 0)), unit="B", unit_scale=True, desc=f"Downloading {target.name}") as pbar:
                 if response.status_code != 404:
                     response.raise_for_status()
-                    with partial.open("wb") as file:
-                        self.shutil.copyfileobj(response.raw, file)
+                    for chunk in response.iter_content(chunk_size=8192):
+                        if chunk:
+                            file.write(chunk)
+                            pbar.update(len(chunk))
                     partial.replace(target)
                     return True
 
@@ -197,7 +211,7 @@ class FortniteDataset:
 
                         start = file.tell()
                         self.shutil.copyfileobj(response.raw, file)
-                        if file.tell() - start < 60_000_000:
+                        if file.tell() - start < 60_000_000: # 60 MB chunks
                             break
                 else:
                     return False
