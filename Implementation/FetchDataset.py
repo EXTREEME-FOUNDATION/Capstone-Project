@@ -167,7 +167,7 @@ class FortniteDataset:
                 with self.requests.get(online_data+f"/{x}.shelf.version", stream=True, timeout=60) as response:
                     if response.status_code != 404:
                         response.raise_for_status()
-                        local_verion, remote_version = None, None
+                        local_version, remote_version = None, None
                         if (    not (self.data_dir / f"{x}.shelf.version").exists() or
                                 not (self.data_dir / f"{x}.shelf").exists() or
                                 ((local_version:=(self.data_dir / f"{x}.shelf.version").read_text().strip()) != (remote_version:=response.text.strip()))
