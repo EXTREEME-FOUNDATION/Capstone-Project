@@ -191,15 +191,28 @@ class FortniteDataset:
 
         try:
             # Current layout: one complete file.
-            with self.requests.get(url, stream=True, timeout=60) as response, partial.open("wb") as file, self.tqdm(total=int(response.headers.get("Content-Length", 0)), unit="B", unit_scale=True, desc=f"Downloading {target.name}") as pbar:
+            downloaded = False
+            with self.requests.get(url, stream=True, timeout=60) as response:
                 if response.status_code != 404:
                     response.raise_for_status()
-                    for chunk in response.iter_content(chunk_size=8192):
-                        if chunk:
-                            file.write(chunk)
-                            pbar.update(len(chunk))
-                    partial.replace(target)
-                    return True
+                    with (
+                        partial.open("wb") as file,
+                        self.tqdm(
+                            total=int(response.headers.get("Content-Length", 0)),
+                            unit="B",
+                            unit_scale=True,
+                            desc=f"Downloading {target.name}",
+                        ) as pbar,
+                    ):
+                        for chunk in response.iter_content(chunk_size=8192):
+                            if chunk:
+                                file.write(chunk)
+                                pbar.update(len(chunk))
+                    downloaded = True
+
+            if downloaded:
+                partial.replace(target)
+                return True
 
             # Split layout: append consecutive parts until the short final part.
             with partial.open("wb") as file:
@@ -220,6 +233,7 @@ class FortniteDataset:
             return True
         finally:
             partial.unlink(missing_ok=True)
+
                 
     def make_request(self,
                      subpath:Endpoint,
