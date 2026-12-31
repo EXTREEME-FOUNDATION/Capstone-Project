@@ -22,6 +22,8 @@ for _name in ["pytorch_lightning", "lightning", "lightning.pytorch", "lightning_
 class SeasonalNaivePredictor(Predictor):
     """This is a test predictor that will use seasonal naive """
 
+    supports_binary = True
+
     def __init__(self, period:int = 7): # Initializing the SeasonalNaivePredictor
         assert isinstance(period, int) and period > 0, "Period must be a positive integer"
         self.period:int = period
@@ -57,10 +59,9 @@ class SeasonalNaivePredictor(Predictor):
 
 
 class XGBoostPredictor(Predictor):
-    """Fit one pooled next-day model per KPI and recursively forecast ahead.
-    
-    WARNING: THIS CODE IS AI-GENERATED.
-    FOR VALIDATION ONLY."""
+    """Fit one pooled next-day model per KPI and recursively forecast ahead."""
+
+    supports_binary = True
 
     def __init__(
         self,
@@ -218,7 +219,6 @@ class NeuralPredictor(Predictor):
         "num_lr_decays": 3,
         "scaler_type": 'robust',
         "random_seed": 42,
-        "accelerator": 'cpu',
         "enable_progress_bar": False,
         "enable_model_summary": False,
         "enable_checkpointing": False,
@@ -253,3 +253,23 @@ class MLPPredictor(NeuralPredictor):
 
 class KANPredictor(NeuralPredictor):
     model_class = KAN
+
+"""
+
+# No longer needed, I used a different approach
+
+# Adapters for the binary KPI. (This is a bit of a hack to make the written predictors work with the binary KPI.)
+class BinaryScoreAdapter(Predictor):
+    "Use a numeric predictor to score binary availability. (e.g.: of emotes)" # Single quotes, because I this is not active
+    supports_binary = True
+
+    def __init__(self, model: Predictor):
+        self.model = model
+
+    def forecast(self, train, dates):
+        scores = self.model.forecast(train, dates)
+        if not np.isfinite(scores.to_numpy(dtype=float)).all():
+            raise ValueError("non-finite emote scores!")
+        return scores.clip(lower=0.0, upper=1.0)
+        
+"""

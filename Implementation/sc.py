@@ -143,7 +143,7 @@ from nbconvert import HTMLExporter
 from copy import deepcopy
 from numbers import Number
 import random as rand
-from datetime import datetime, timedelta
+from datetime import datetime as dt, timedelta
 from time import time
 from time import sleep
 import itertools
@@ -152,9 +152,9 @@ import math
 import re as regex # regex my beloved I love you so much. It's wired and strange 
 from pathlib import Path
 import base64
-
-
-
+from matplotlib.dates import DateFormatter, MonthLocator
+from dateutil.relativedelta import relativedelta as dtdelta
+from statsmodels.tools.sm_exceptions import ConvergenceWarning, EstimationWarning
 
 
 

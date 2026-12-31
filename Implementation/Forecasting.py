@@ -56,8 +56,13 @@ class BinaryKPI(KPI):
         assert forecast.index.equals(actual.index), "Forecast and actual must have the same index"
         assert forecast.shape == actual.shape, "Forecast and actual must have the same shape"
         assert not forecast.empty, "Forecast is empty"
-        assert (forecast.ge(0) & forecast.le(1)).fillna(False).to_numpy().all(), "Forecast must be between 0 and 1"
+        #Removed for compatibility with numeric predictors.
+        # assert (forecast.ge(0) & forecast.le(1)).fillna(False).to_numpy().all(), "Forecast must be between 0 and 1"
+        
         assert actual.isin([0, 1]).to_numpy().all(), "Actual must be binary (0 or 1)"
+
+        if not np.isfinite(forecast.to_numpy(dtype=float, na_value=np.nan)).all():
+            raise ValueError("Binary forecast contains NaN or infinite scores")
         assert forecast.columns.equals(actual.columns), "Forecast and actual must have the same columns"
 
         observed = actual.to_numpy(dtype=bool).ravel()
@@ -163,6 +168,8 @@ class MaxItemsForBudget(NumericKPI):
 
 class Predictor(ABC):
     """This class represents a predictor, aka a model that will produce a forecast for a set of future dates. (This is an abstract class)"""
+
+    supports_binary = True # This will indicate if the predictor supports binary KPIs. (default false.) # Nvm, I change how the Binary KPI works.
 
     @abstractmethod
     def forecast(self, train:pd.DataFrame, dates:pd.DatetimeIndex) -> pd.DataFrame:
