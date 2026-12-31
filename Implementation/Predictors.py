@@ -14,6 +14,9 @@ import logging
 from neuralforecast import NeuralForecast
 from neuralforecast.models import KAN, MLP, NHITS
 
+import torch
+from joblib import Parallel, delayed, parallel_config
+
 #hide log training messages
 for _name in ["pytorch_lightning", "lightning", "lightning.pytorch", "lightning_fabric", "neuralforecast"]:
     logging.getLogger(_name).setLevel(logging.ERROR)
@@ -78,6 +81,8 @@ class XGBoostPredictor(Predictor):
         self.binary = binary
         self.params = dict(n_estimators=n_estimators, max_depth=max_depth,
                            learning_rate=learning_rate, random_state=42, n_jobs=1)
+        if torch.cuda.is_available():
+            self.params.update(device="cuda", tree_method="hist")
 
     def forecast(self, train: pd.DataFrame, dates: pd.DatetimeIndex) -> pd.DataFrame:
         if train.empty or not isinstance(train.index, pd.DatetimeIndex):
@@ -156,15 +161,37 @@ class ARIMAPredictor(Predictor):
     def __init__(self, order=(1, 1, 1)):
         self.order = order      #(p, d, q)
 
+    @staticmethod
+    def _forecast_arima_column(series, order, horizon):
+        """This is a helper function to speed up ARIMA by utilizing paralellization.
+        -> It is static, so the entire class does not need to be pickled for joblib to conduct its magic."""
+        fit = SARIMAX(series, order=order).fit(disp=False)
+        return fit.forecast(horizon).to_numpy()
+
     def forecast(self, train, dates):
         train, horizon = prepare(train, dates)
         #empty table: one row per future day, one column per KPI
         out = pd.DataFrame(index=horizon, columns=train.columns, dtype=float)
 
-        for col in train.columns:
+        if train.shape[1] == 1:
+            col = train.columns[0]
+            out[col] = self._forecast_arima_column(train[col], self.order, len(horizon))
+        else:
+            #parallelize the ARIMA fitting and forecasting for each column
+            with parallel_config(n_jobs = -2,inner_max_num_threads=1, backend="loky"): #lowkey good.
+                forecasts = Parallel()(
+                    delayed(self._forecast_arima_column)(train[col], self.order, len(horizon))
+                    for col in train.columns
+                )# First time using joblib and I have to say that it's pretty nice!
+
+            for col, forecast in zip(train.columns, forecasts):
+                out[col] = forecast # Now we have the SPEEED
+
+
+        """for col in train.columns:
             fit = SARIMAX(train[col], order=self.order).fit(disp=False)     #learn from past
             out[col] = fit.forecast(len(horizon)).to_numpy()            #predict the future
-
+        """
         return out.loc[dates].set_axis(dates)           #keep only the requested days
 
 
@@ -226,6 +253,12 @@ class NeuralPredictor(Predictor):
     }
 
     def __init__(self, **model_args):
+        if model_args.get("accelerator") is None:
+            model_args["accelerator"] = "gpu" if torch.cuda.is_available() else "cpu"
+
+        if model_args.get("devices") is None:
+            model_args["devices"] = 1
+
         self.model_args = model_args
 
     def forecast(self, train, dates):
